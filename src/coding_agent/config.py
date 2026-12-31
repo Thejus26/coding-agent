@@ -40,6 +40,7 @@ MAX_LLM_RETRIES_LIMIT = 5
 MAX_FILE_CHARS = 8000
 MAX_OBSERVATION_CHARS = 8000
 MAX_LLM_RESPONSE_BYTES = 5 * 1024 * 1024  # 5 MiB
+SANDBOX_OUTPUT_LIMIT_BYTES = 64 * 1024  # 64 KiB
 SANDBOX_MEMORY = "512m"  # provisional until subtask 3.5.5
 SANDBOX_CPUS = 1  # provisional until subtask 3.5.5
 SANDBOX_PIDS_LIMIT = 128  # provisional until subtask 3.5.5
