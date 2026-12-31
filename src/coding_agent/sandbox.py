@@ -36,6 +36,16 @@ _CLEANUP_DEADLINE_SECONDS = 30.0
 _MIN_CLIENT_WAIT_SECONDS = 0.1
 _TRUNCATION_MARKER = b"\n... [output truncated] ...\n"
 _SESSION_HEADER_RE = re.compile(r"^=+ test session starts =+", re.MULTILINE)
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+# Literal single spaces: overlapping \s+ groups backtrack badly on output the tests control.
+_SUMMARY_LINE_RE = re.compile(
+    r"^=+ ([^\n]*?) in [0-9]+(?:\.[0-9]+)?s(?: \([^()\n]*\))? =+$",
+    re.MULTILINE,
+)
+# Bounded digits: int() raises ValueError on a very long digit string.
+_COUNT_ITEM_RE = re.compile(r"\b([0-9]{1,9}) (passed|failed|errors?|skipped)\b")
+_TIMEOUT_STOP_LINE = "[sandbox stopped: test run timed out]"
+_KILLED_STOP_LINE = "[sandbox stopped: process was killed (exit code 137)]"
 
 logger = logging.getLogger(__name__)
 
@@ -162,20 +172,35 @@ class DockerSandbox:
                 time.monotonic() - started,
             )
 
-        has_header = _SESSION_HEADER_RE.search(result.output) is not None
-        if not has_header and (result.exit_code != 0 or result.timed_out):
+        cleaned = _clean_output(result.output)
+        header = _SESSION_HEADER_RE.search(cleaned)
+        if header is None and (result.exit_code != 0 or result.timed_out):
             raise _failure(
                 "the sandbox could not run", container_name, result.exit_code, result.timed_out
             )
 
+        # Anything before the header came from the docker client and may name host paths.
+        output = cleaned if header is None else cleaned[header.start() :]
+        # A timed-out run never reached a real summary, so any match in it is not evidence.
+        counts = (0, 0, 0, 0) if result.timed_out else _parse_counts(output)
+        passed, failed, errors, skipped = counts
+        stop_line: str | None = None
+        if result.timed_out:
+            stop_line = _TIMEOUT_STOP_LINE
+        elif result.exit_code == 137:
+            stop_line = _KILLED_STOP_LINE
+        if stop_line is not None:
+            separator = "\n" if output and not output.endswith("\n") else ""
+            output = f"{output}{separator}{stop_line}"
+
         return TestResult(
             exit_code=result.exit_code,
-            passed=0,
-            failed=0,
-            errors=0,
-            skipped=0,
+            passed=passed,
+            failed=failed,
+            errors=errors,
+            skipped=skipped,
             timed_out=result.timed_out,
-            output=result.output,
+            output=output,
         )
 
     def _check_docker_ready(self, container_name: str) -> None:
@@ -533,3 +558,31 @@ def _refuse(label: str, message: str) -> SandboxError:
     """Log a refused mount without its path and return the error to raise."""
     logger.warning("Refused sandbox mount: %s", label)
     return SandboxError(message)
+
+
+def _clean_output(output: str) -> str:
+    """Remove control characters (keeping newlines and tabs), then remove '/work/'."""
+    return _CONTROL_CHARS_RE.sub("", output).replace("/work/", "")
+
+
+def _parse_counts(output: str) -> tuple[int, int, int, int]:
+    """Parse (passed, failed, errors, skipped) from the last pytest summary line."""
+    matches = _SUMMARY_LINE_RE.findall(output)
+    if not matches:
+        return (0, 0, 0, 0)
+
+    passed = 0
+    failed = 0
+    errors = 0
+    skipped = 0
+    for count_text, label in _COUNT_ITEM_RE.findall(matches[-1]):
+        count = int(count_text)
+        if label == "passed":
+            passed += count
+        elif label == "failed":
+            failed += count
+        elif label in ("error", "errors"):
+            errors += count
+        elif label == "skipped":
+            skipped += count
+    return (passed, failed, errors, skipped)

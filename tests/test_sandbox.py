@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -1024,3 +1025,141 @@ def test_removal_gives_up_after_five_attempts(
     else:
         with pytest.raises(SandboxError, match="cleaned up"):
             sandbox.run_tests(_make_workspace(tmp_path))
+
+
+# ---------------------------------------------------------------------------
+# Test result parsing and output cleaning
+# ---------------------------------------------------------------------------
+
+
+def _run_with_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    output: bytes,
+    exit_code: int | None = 0,
+    *,
+    timeout: bool = False,
+) -> TestResult:
+    docker = _FakeDocker(_FakePopen(output=output, exit_code=None if timeout else exit_code))
+    docker.install(monkeypatch)
+    if timeout:
+        _set_clock(monkeypatch, 0.0, 0.0, 10.0)
+    return _make_sandbox(timeout_seconds=1).run_tests(_make_workspace(tmp_path))
+
+
+_SAMPLES = Path(__file__).parent / "sandbox_outputs"
+
+
+def _sample(name: str) -> bytes:
+    """Return output saved from a real sandbox run of harmless code."""
+    return (_SAMPLES / f"{name}.txt").read_bytes()
+
+
+def _counts(result: TestResult) -> tuple[int, int, int, int]:
+    return (result.passed, result.failed, result.errors, result.skipped)
+
+
+@pytest.mark.parametrize(
+    ("name", "exit_code", "counts"),
+    [
+        ("all_passed", 0, (3, 0, 0, 0)),
+        ("mixed", 1, (2, 1, 0, 1)),
+        ("syntax_error", 2, (0, 0, 1, 0)),
+        ("import_error", 2, (0, 0, 1, 0)),
+        ("no_tests", 5, (0, 0, 0, 0)),
+        ("early_exit", 0, (0, 0, 0, 0)),
+        ("fake_summary", 1, (0, 1, 0, 0)),
+    ],
+)
+def test_parse_saved_sample(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    exit_code: int,
+    counts: tuple[int, int, int, int],
+) -> None:
+    res = _run_with_output(tmp_path, monkeypatch, _sample(name), exit_code=exit_code)
+    assert _counts(res) == counts
+    assert res.exit_code == exit_code
+    assert res.timed_out is False
+
+
+@pytest.mark.parametrize(
+    ("summary", "counts"),
+    [
+        (b"=== 2 errors in 0.04s ===", (0, 0, 2, 0)),
+        (b"=== 2 passed, 1 xpassed, 1 deselected in 65.00s (0:01:05) ===", (2, 0, 0, 0)),
+        (b"=====\n5 passed\nin 1s\n=====", (0, 0, 0, 0)),
+        (b"=== " + b"9" * 5000 + b" passed in 1s ===", (0, 0, 0, 0)),
+    ],
+)
+def test_parse_summary_shapes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    summary: bytes,
+    counts: tuple[int, int, int, int],
+) -> None:
+    res = _run_with_output(tmp_path, monkeypatch, _HEADER + summary + b"\n")
+    assert _counts(res) == counts
+
+
+def test_summary_search_is_fast_on_long_runs_of_spaces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hostile = _HEADER + b"=" + b" " * 60_000 + b"\n"
+    started = time.perf_counter()
+    res = _run_with_output(tmp_path, monkeypatch, hostile)
+    assert time.perf_counter() - started < 5.0
+    assert _counts(res) == (0, 0, 0, 0)
+
+
+def test_parse_exit_137_without_timeout_appends_stop_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    res = _run_with_output(tmp_path, monkeypatch, _sample("out_of_memory"), exit_code=137)
+    assert res.exit_code == 137
+    assert res.timed_out is False
+    assert _counts(res) == (0, 0, 0, 0)
+    assert res.output.splitlines()[-1] == "[sandbox stopped: process was killed (exit code 137)]"
+
+
+@pytest.mark.parametrize("fake", [b"", b"\n=== 10 passed in 1s ===\n"])
+def test_timed_out_run_has_no_passes_and_says_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: bytes
+) -> None:
+    res = _run_with_output(tmp_path, monkeypatch, _sample("timeout") + fake, timeout=True)
+    assert res.timed_out is True
+    assert _counts(res) == (0, 0, 0, 0)
+    assert res.output.splitlines()[-1] == "[sandbox stopped: test run timed out]"
+
+
+def test_parse_long_output_with_truncation_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    header, summary = _sample("all_passed").split(b"collected", 1)
+    raw = header + b"x" * 70_000 + b"\ncollected" + summary
+    res = _run_with_output(tmp_path, monkeypatch, raw)
+    assert "[output truncated]" in res.output
+    assert len(res.output) < len(raw)
+    assert _counts(res) == (3, 0, 0, 0)
+
+
+def test_output_starts_at_the_session_header(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warning = b"WARNING: Error loading config file: open C:\\Users\\someone\\config.json\n"
+    res = _run_with_output(tmp_path, monkeypatch, warning + _sample("all_passed"))
+    assert "someone" not in res.output
+    assert res.output.startswith("=")
+    assert _counts(res) == (3, 0, 0, 0)
+
+
+def test_clean_output_removes_control_chars_and_work_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = _sample("control_chars") + b"/wo\x00rk/split.py\x7f\n"
+    res = _run_with_output(tmp_path, monkeypatch, raw, exit_code=1)
+    assert "/work/" not in res.output
+    assert "a\tb [31mred 2J tests/test_sample.py\n" in res.output
+    assert "split.py" in res.output
+    assert not any(c != "\n" and c != "\t" and unicodedata.category(c) == "Cc" for c in res.output)
