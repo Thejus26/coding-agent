@@ -30,7 +30,7 @@ _WRITE_FILE_SCHEMA = ToolSchema(
 )
 
 
-def write_file_tool(workspace: Workspace) -> ToolFunction:
+def write_file_tool(workspace: Workspace, *, max_chars: int = MAX_FILE_CHARS) -> ToolFunction:
     """Build the ``write_file`` tool bound to ``workspace``."""
 
     def _handle(path: str, content: str) -> str:
@@ -38,7 +38,7 @@ def write_file_tool(workspace: Workspace) -> ToolFunction:
         if "\x00" in content:
             _logger.warning("Refused write of content with NUL characters")
             raise ToolExecutionError("content must not contain NUL characters")
-        written = workspace.write_text(path, content, max_chars=MAX_FILE_CHARS)
+        written = workspace.write_text(path, content, max_chars=max_chars)
         return f"Wrote {written} characters to {path}."
 
     return ToolFunction(schema=_WRITE_FILE_SCHEMA, handler=_handle)

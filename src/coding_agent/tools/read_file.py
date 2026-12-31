@@ -24,11 +24,11 @@ _READ_FILE_SCHEMA = ToolSchema(
 )
 
 
-def read_file_tool(workspace: Workspace) -> ToolFunction:
+def read_file_tool(workspace: Workspace, *, max_chars: int = MAX_FILE_CHARS) -> ToolFunction:
     """Build the ``read_file`` tool bound to ``workspace``."""
 
     def _handle(path: str) -> str:
-        raw_text = workspace.read_text(path, max_chars=MAX_FILE_CHARS)
+        raw_text = workspace.read_text(path, max_chars=max_chars)
         cleaned = clean_text(raw_text)
         if not cleaned:
             return _EMPTY_FILE_MARKER

@@ -119,7 +119,7 @@ Add a module only when a feature needs it.
 | `workspace.py` | Copy the task, resolve and check paths, list, read and write | stdlib, `errors` | `agent`, `llm`, `tools`, `sandbox` |
 | `sandbox.py` | `Sandbox` protocol and `DockerSandbox`: build the `docker run` arguments, enforce the timeout, kill and remove the container, parse counts | stdlib, `models`, `errors` | `agent`, `llm`, `tools` |
 | `tools/registry.py` | Store schemas and handlers, look up by name, validate arguments, convert failures to `ToolError` subclasses | `jsonschema`, `models`, `errors`, `logtext` | `agent`, `llm`, individual tool modules |
-| `tools/__init__.py` | `build_default_registry(workspace, sandbox, mode, limits)` | `tools.registry`, the tool modules | `agent`, `llm` |
+| `tools/__init__.py` | `build_default_registry(workspace, sandbox, mode, limits, *, counter=None)` | `tools.registry`, the tool modules | `agent`, `llm` |
 | `tools/list_files.py`, `read_file.py`, `write_file.py` | One tool each, with its JSON schema | `workspace`, `tools._text`, `models`, `errors` | `agent`, `llm`, `sandbox` |
 | `tools/run_tests.py` | Count runs, refuse past the limit, run the sandbox, format the output | `sandbox`, `tools._text`, `models`, `errors` | `agent`, `llm` |
 | `tools/_text.py` | Drop control and invisible characters, cap length keeping head and tail | stdlib | everything else in the package |
