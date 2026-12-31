@@ -1,16 +1,77 @@
-# Current Feature
+# Current Feature: tool-registry
 
 ## Status
 
-Not Started
+In Progress
 
 ## Goals
 
-<!-- Define measurable criteria and deliverables when loading a feature -->
+Spec: `context/specs/15-tool-registry.md` (roadmap Sprint 4, task 4.1). Branch: `feature/tool-registry`. Estimate: 4 h.
+
+### Deliverables
+
+1. `src/coding_agent/tools/__init__.py`: package marker with a docstring only (`build_default_registry` is spec 21).
+2. `src/coding_agent/tools/registry.py`: copied from `../05-long-term-memory-agent/src/study_buddy/tools/registry.py` and adapted:
+   - Imports point to `coding_agent`.
+   - `on_new_turn` and `start_turn()` removed.
+   - `execute` gains `except CodingAgentError: raise`, so `SandboxError` and other project errors are not turned into tool errors (project 05 catches every `Exception`).
+3. `src/coding_agent/logtext.py`: copied from project 05 (`safe_log_text`, `MAX_LOG_CHARS = 200`); the registry needs it (see Notes).
+4. `requirements.txt`: add `jsonschema==4.26.0`. `requirements-dev.txt`: add `types-jsonschema==4.26.0.20261220` (project 05's pins). Install both into `.venv`.
+5. `tests/test_registry.py`.
+6. `context/project-structure.md` section 3: allow `tools/registry.py` to import `logtext`.
+
+### Key signatures
+
+```python
+@dataclass(frozen=True)
+class ToolFunction:
+    schema: ToolSchema            # coding_agent.models: name, description, parameters
+    handler: Callable[..., str]
+
+class ToolRegistry:
+    def register(self, tool: ToolFunction) -> None: ...
+    def schemas(self) -> list[ToolSchema]: ...          # registration order
+    def execute(self, name: str, arguments: dict[str, Any] | str) -> str: ...
+```
+
+### Errors
+
+| Case | Raised | Seen by |
+|---|---|---|
+| Duplicate name, invalid schema, no `additionalProperties: false`, non-local `$ref` / `$dynamicRef` | `ValueError` at `register` | developer |
+| Unknown name (sanitized) | `UnknownToolError` | model (loop, task 5.3) |
+| Arguments not a JSON object, fail the schema, or cannot be validated | `InvalidArgumentsError` | model |
+| `ToolError` from a handler | unchanged | model |
+| Other `CodingAgentError` (e.g. `SandboxError`) from a handler | unchanged | user; stops the run |
+| Any other exception, or a non-`str` result | `ToolExecutionError("Tool execution failed.")`, cause chained | model |
+
+`KeyboardInterrupt` is not caught.
+
+### Test scenarios (`tests/test_registry.py`)
+
+- Valid call returns the handler's result.
+- Duplicate name; each refused schema.
+- `schemas()` keeps registration order; editing a returned schema does not loosen validation.
+- Unknown tool, including a name with control characters.
+- Missing (message names the field), wrong-type and extra fields; handler does not run.
+- Non-object, unparsable-string and very deeply nested arguments.
+- Handler raising `ToolError`, `SandboxError`, `KeyError`; non-string result.
+- No message holds a rejected value or a key the model made up.
+
+No LLM is involved, so no fake client is needed.
+
+### Done when
+
+`pytest -q`, `ruff check .`, `ruff format --check .` and `mypy src` pass.
 
 ## Notes
 
-<!-- Design constraints, module boundaries, API behavior, or tool-schema requirements -->
+- **Imports**: the registry may import `jsonschema`, `models`, `errors`, `logtext`. Never tool modules, `agent` or `llm`.
+- **No tool schema in this feature**: the four tools and their schemas are specs 17 to 20.
+- **Sequencing gap**: spec 15 sanitizes names with `logtext`, which spec 16 creates and which does not exist yet. Plan: copy `logtext.py` now, unchanged apart from its docstring; spec 16 still adds `tests/test_logtext.py` and `tools/_text.py`.
+- **Safety**: no handler runs on unvalidated arguments.
+- **Privacy**: model-visible messages hold no argument values or host paths.
+- **Not in scope**: catching `ToolError` in the loop (task 5.3).
 
 ## History
 
