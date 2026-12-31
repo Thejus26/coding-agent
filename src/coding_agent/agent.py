@@ -20,6 +20,21 @@ TRUNCATION_TEMPLATE = "... [truncated, {dropped} more characters]"
 MIN_OBSERVATION_CHARS = len(TRUNCATION_TEMPLATE.format(dropped=sys.maxsize))
 
 
+def _truncate_observation(text: str, max_chars: int) -> tuple[str, int]:
+    """Keep the head of ``text`` within ``max_chars``, returning ``(result, dropped)``."""
+    if len(text) <= max_chars:
+        return text, 0
+
+    dropped = len(text) - max_chars
+    while True:
+        marker = TRUNCATION_TEMPLATE.format(dropped=dropped)
+        keep = max_chars - len(marker)
+        new_dropped = len(text) - keep
+        if new_dropped == dropped:
+            return f"{text[:keep]}{marker}", dropped
+        dropped = new_dropped
+
+
 class Agent:
     """Runs a single bounded tool-use loop against an LLM and tool registry."""
 
@@ -84,6 +99,13 @@ class Agent:
                         safe_log_text(str(exc)),
                     )
                     result = f"Error: {exc}"
+                result, dropped = _truncate_observation(result, self._max_observation_chars)
+                if dropped > 0:
+                    logger.warning(
+                        "Truncated observation for %s: dropped %d characters.",
+                        safe_log_text(req.name),
+                        dropped,
+                    )
                 tool_messages.append(Message(role="tool", content=result, tool_call_id=req.id))
 
             # Commit assistant turn and all tool results together so no half turn

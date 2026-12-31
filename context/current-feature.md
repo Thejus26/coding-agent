@@ -1,16 +1,59 @@
-# Current Feature
+# Current Feature: bounded-observations
 
 ## Status
 
-Not Started
+In Progress
 
 ## Goals
 
-<!-- Paste goals from context/specs/ or describe the next feature with /feature load -->
+Spec: `context/specs/25-bounded-observations.md` (roadmap Sprint 5, task 5.4). Branch `feature/bounded-observations`, estimate 2.5 h.
+A last safety net in `agent.py`: no tool result enters the history longer than the observation limit.
+
+### Deliverables
+
+1. `src/coding_agent/agent.py` (5.4.1): cap every tool result, including `Error: ...` results, before it goes into the `tool` message.
+   - A result over `max_observation_chars` is cut to its head and ends with `... [truncated, N more characters]`. The marker counts inside the limit and `N` is the number of original characters dropped.
+   - A result at or under the limit is unchanged.
+   - Each cut logs one `WARNING` with the tool name and the number of characters dropped, never the result text.
+   - Several results in one turn are capped separately.
+2. `tests/test_agent_observations.py` (5.4.2): offline tests with a fake LLM.
+
+### Key signatures (existing)
+
+- `Agent.__init__(llm, registry, *, system_prompt: str, max_iterations: int, max_observation_chars: int)`
+- `Agent.run(task_text: str) -> str`: the result is set at `registry.execute(...)` or `f"Error: {exc}"`, then appended as `Message(role="tool", content=result, tool_call_id=req.id)`. The cap goes between the two.
+- Already in `agent.py` and unused so far: `TRUNCATION_TEMPLATE`, `MIN_OBSERVATION_CHARS`, and the constructor `ValueError` for a smaller limit (so the "limit too small" edge case is done and tested in `test_agent.py`).
+- Method to copy (not import): `truncate_head(text: str, max_chars: int) -> str` in `tools/_text.py`.
+- `config.MAX_OBSERVATION_CHARS = 8000`.
+
+### Errors
+
+No new `CodingAgentError` subclasses. A `ToolError` still becomes `Error: <message>`, now capped as well.
+
+### Tool schema
+
+Not applicable: no tool is added or changed.
+
+### Test scenarios
+
+- Result under the limit: unchanged, no warning.
+- Result exactly at the limit (8000): unchanged, no warning.
+- Result one over the limit: length is 8000, ends with the marker, `N` matches the characters dropped.
+- Huge result (50,000 characters): history holds 8000 characters with the marker.
+- Long `ToolError` message: the `Error: ...` result is capped.
+- Output already capped by `run_tests` (via `FakeSandbox`) and by `read_file`: passes unchanged, last line still there.
+- History and the next LLM call both hold the cut text.
+- Two large results in one turn: each capped separately.
+- Warning names the tool and the dropped count, and holds no result text.
 
 ## Notes
 
-<!-- Design constraints, module boundaries, API behavior, or tool-schema requirements -->
+- **Boundaries**: change `agent.py` only. It must not import `tools._text`. Standard library only.
+- **Limit**: the cap counts characters, not tokens. The total over one turn can exceed 8000.
+- **Head only, on purpose**: standards section 6 asks for head and tail for test output. `run_tests` does that cut first, so test output never reaches this net.
+- **Logging**: tool names come from the model, so pass them through `safe_log_text`.
+- **Out of scope**: head-and-tail cutting (spec 20), file and container output limits (specs 06 and 11), summarizing, token counting.
+- **Checks**: `pytest -q`, `ruff check .`, `ruff format --check .`, `mypy src` (strict), all through `.venv`.
 
 ## History
 
