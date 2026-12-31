@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
 from coding_agent.agent import Agent, build_system_prompt
-from coding_agent.errors import LLMError, MaxIterationsError, SandboxError
+from coding_agent.errors import ConfigError, LLMError, MaxIterationsError, SandboxError
 from coding_agent.llm import LLMClient
 from coding_agent.logtext import safe_log_text
 from coding_agent.models import Message
@@ -205,3 +208,34 @@ def run_task(
     if record is not None:
         record(result)
     return result
+
+
+def append_record(result: RunResult, path: Path, *, model: str) -> None:
+    """Append one run summary as a UTF-8 JSON line without rewriting earlier lines."""
+    record = {
+        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "run_id": result.run_id,
+        "task": result.task,
+        "mode": result.mode,
+        "model": model,
+        "outcome": result.outcome,
+        "stop_reason": result.stop_reason,
+        "test_runs": result.test_runs,
+        "model_turns": result.model_turns,
+        "duration_seconds": result.duration_seconds,
+        "prompt_tokens": result.prompt_tokens,
+        "completion_tokens": result.completion_tokens,
+    }
+    line = json.dumps(record) + "\n"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Binary mode keeps "\n" line endings on every platform.
+        with path.open("a+b") as handle:
+            # A write cut short leaves no newline; start a new line so this record survives.
+            if handle.tell() > 0:
+                handle.seek(-1, os.SEEK_END)
+                if handle.read(1) != b"\n":
+                    line = "\n" + line
+            handle.write(line.encode("utf-8"))
+    except OSError:
+        raise ConfigError("Could not write run record.") from None

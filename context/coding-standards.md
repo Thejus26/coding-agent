@@ -118,7 +118,7 @@ Every test run is a new container, removed afterwards:
 - After the agent stops (final answer, or a limit reached), the program runs the tests once more. This run does not count toward `MAX_TEST_RUNS`.
 - A pass needs exit code `0` **and** the number of passed tests equal to `expected_tests` in `task.json`, so skipped or vanished tests do not pass.
 - Known limit: solution code runs in the same process as pytest, so deliberately hostile code could still fake a result. Read the final solution when a pass looks suspicious, and record this in the README.
-- Each run appends one record to `data/results/runs.jsonl`: task, mode, outcome (`passed`, `failed`, `error`), test runs, model turns, stop reason, model name. LLM and sandbox failures are `error`, not `failed`, so rate limits do not distort the comparison.
+- Each run appends one record to `data/results/runs.jsonl` with exact fields: `timestamp` (UTC ISO 8601, e.g. `2027-01-15T10:00:00Z`), `run_id`, `task`, `mode`, `model`, `outcome` (`passed`, `failed`, `error`), `stop_reason`, `test_runs`, `model_turns`, `duration_seconds`, `prompt_tokens`, `completion_tokens` (missing token counts are `null`, never `0`). No history, file contents, keys, or absolute paths. LLM and sandbox failures are `error`, not `failed`, so rate limits do not distort the comparison.
 
 ---
 

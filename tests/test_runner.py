@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import functools
+import json
 import logging
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
 from coding_agent.agent import build_system_prompt
-from coding_agent.errors import RateLimitError, SandboxError, TaskError
+from coding_agent.errors import ConfigError, RateLimitError, SandboxError, TaskError
 from coding_agent.models import LLMResponse, TestResult
-from coding_agent.runner import Mode, RunLimits, RunResult, run_task
+from coding_agent.runner import Mode, RunLimits, RunResult, append_record, run_task
 from tests.conftest import _snapshot_tree
 from tests.fakes import (
     FakeLLM,
@@ -515,3 +519,265 @@ def test_unexpected_error_records_nothing(sample_task_dir: Path, tmp_path: Path)
 
     assert exc_info.value is error
     assert recorded == []
+
+
+_EXPECTED_RECORD_KEYS = {
+    "timestamp",
+    "run_id",
+    "task",
+    "mode",
+    "model",
+    "outcome",
+    "stop_reason",
+    "test_runs",
+    "model_turns",
+    "duration_seconds",
+    "prompt_tokens",
+    "completion_tokens",
+}
+
+
+def test_append_record_writes_exact_keys_and_creates_parent(
+    sample_task_dir: Path, tmp_path: Path
+) -> None:
+    out_path = tmp_path / "nested" / "results" / "runs.jsonl"
+    before = datetime.now(timezone.utc).replace(microsecond=0)
+    result = run_task(
+        sample_task_dir,
+        llm=FakeLLM(
+            [
+                _write_solution("c1"),
+                text_response("Done.", prompt_tokens=12, completion_tokens=3),
+            ]
+        ),
+        sandbox=FakeSandbox([passing_test_result(passed=2)]),
+        mode="loop",
+        limits=_DEFAULT_LIMITS,
+        workspaces_root=tmp_path / "workspaces",
+        record=functools.partial(append_record, path=out_path, model="gemini-test"),
+    )
+
+    after = datetime.now(timezone.utc)
+    lines = out_path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    data = json.loads(lines[0])
+    assert set(data.keys()) == _EXPECTED_RECORD_KEYS
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", data["timestamp"])
+    assert data["run_id"] == result.run_id
+    assert data["task"] == "sample task"
+    assert data["mode"] == "loop"
+    assert data["model"] == "gemini-test"
+    assert data["outcome"] == "passed"
+    assert data["stop_reason"] == "final_answer"
+    assert data["test_runs"] == 0
+    assert data["model_turns"] == 2
+    assert data["prompt_tokens"] == 22
+    assert data["completion_tokens"] == 8
+    assert data["duration_seconds"] == result.duration_seconds
+    stamp = datetime.strptime(data["timestamp"], "%Y-%m-%dT%H:%M:%SZ")
+    assert before <= stamp.replace(tzinfo=timezone.utc) <= after
+
+
+def test_append_record_missing_tokens_are_null(sample_task_dir: Path, tmp_path: Path) -> None:
+    out_path = tmp_path / "runs.jsonl"
+    run_task(
+        sample_task_dir,
+        llm=FakeLLM([text_response("Done.")]),
+        sandbox=FakeSandbox([passing_test_result(passed=2)]),
+        mode="one-shot",
+        limits=_DEFAULT_LIMITS,
+        workspaces_root=tmp_path / "workspaces",
+        record=functools.partial(append_record, path=out_path, model="gemini-test"),
+    )
+
+    data = json.loads(out_path.read_text(encoding="utf-8").strip())
+    assert data["prompt_tokens"] is None
+    assert data["completion_tokens"] is None
+
+
+def test_append_record_preserves_earlier_lines_byte_for_byte(
+    sample_task_dir: Path, tmp_path: Path
+) -> None:
+    out_path = tmp_path / "runs.jsonl"
+    recorder = functools.partial(append_record, path=out_path, model="gemini-test")
+
+    run_task(
+        sample_task_dir,
+        llm=FakeLLM([text_response("First.")]),
+        sandbox=FakeSandbox([passing_test_result(passed=2)]),
+        mode="loop",
+        limits=_DEFAULT_LIMITS,
+        workspaces_root=tmp_path / "workspaces",
+        record=recorder,
+    )
+    first_bytes = out_path.read_bytes()
+
+    run_task(
+        sample_task_dir,
+        llm=FakeLLM([text_response("Second.")]),
+        sandbox=FakeSandbox([failing_test_result(passed=0, failed=2)]),
+        mode="loop",
+        limits=_DEFAULT_LIMITS,
+        workspaces_root=tmp_path / "workspaces",
+        record=recorder,
+    )
+    all_bytes = out_path.read_bytes()
+    assert all_bytes.startswith(first_bytes)
+    assert len(all_bytes.splitlines()) == 2
+    assert b"\r" not in all_bytes
+    assert all_bytes.endswith(b"\n")
+
+
+def test_append_record_covers_outcomes_and_max_iterations(
+    sample_task_dir: Path, tmp_path: Path
+) -> None:
+    out_path = tmp_path / "runs.jsonl"
+    recorder = functools.partial(append_record, path=out_path, model="gemini-test")
+
+    # passed
+    run_task(
+        sample_task_dir,
+        llm=FakeLLM([text_response("ok")]),
+        sandbox=FakeSandbox([passing_test_result(passed=2)]),
+        mode="loop",
+        limits=_DEFAULT_LIMITS,
+        workspaces_root=tmp_path / "workspaces",
+        record=recorder,
+    )
+    # failed
+    run_task(
+        sample_task_dir,
+        llm=FakeLLM([text_response("nope")]),
+        sandbox=FakeSandbox([failing_test_result(passed=0, failed=2)]),
+        mode="loop",
+        limits=_DEFAULT_LIMITS,
+        workspaces_root=tmp_path / "workspaces",
+        record=recorder,
+    )
+    # error
+    with pytest.raises(RateLimitError):
+        run_task(
+            sample_task_dir,
+            llm=FakeLLM([RateLimitError("429")]),
+            sandbox=FakeSandbox([]),
+            mode="loop",
+            limits=_DEFAULT_LIMITS,
+            workspaces_root=tmp_path / "workspaces",
+            record=recorder,
+        )
+    # max_iterations
+    run_task(
+        sample_task_dir,
+        llm=FakeLLM([tool_call_response("c1", "list_files", {})]),
+        sandbox=FakeSandbox([failing_test_result(passed=0, failed=2)]),
+        mode="loop",
+        limits=RunLimits(
+            max_iterations=1,
+            max_test_runs=5,
+            max_file_chars=10_000,
+            max_observation_chars=4_000,
+        ),
+        workspaces_root=tmp_path / "workspaces",
+        record=recorder,
+    )
+
+    records = [json.loads(line) for line in out_path.read_text(encoding="utf-8").splitlines()]
+    assert [(r["outcome"], r["stop_reason"]) for r in records] == [
+        ("passed", "final_answer"),
+        ("failed", "final_answer"),
+        ("error", "llm_error"),
+        ("failed", "max_iterations"),
+    ]
+
+
+def test_append_record_directory_path_raises_config_error_without_host_path(
+    sample_task_dir: Path, tmp_path: Path
+) -> None:
+    folder = tmp_path / "is_a_folder"
+    folder.mkdir()
+
+    with pytest.raises(ConfigError) as exc_info:
+        run_task(
+            sample_task_dir,
+            llm=FakeLLM([text_response("ok")]),
+            sandbox=FakeSandbox([passing_test_result(passed=2)]),
+            mode="loop",
+            limits=_DEFAULT_LIMITS,
+            workspaces_root=tmp_path / "workspaces",
+            record=functools.partial(append_record, path=folder, model="gemini-test"),
+        )
+
+    # An exact message and a suppressed cause keep the OSError, and its path, out.
+    assert str(exc_info.value) == "Could not write run record."
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__
+
+
+def _finished_result() -> RunResult:
+    return RunResult(
+        task="sample task",
+        mode="loop",
+        run_id="run-1",
+        outcome="passed",
+        stop_reason="final_answer",
+        test_runs=1,
+        model_turns=2,
+        duration_seconds=1.5,
+        prompt_tokens=None,
+        completion_tokens=None,
+        history=(),
+    )
+
+
+def test_append_record_parent_is_a_file_raises_config_error(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x", encoding="utf-8")
+
+    with pytest.raises(ConfigError) as exc_info:
+        append_record(_finished_result(), blocker / "runs.jsonl", model="gemini-test")
+
+    assert str(exc_info.value) == "Could not write run record."
+
+
+def test_append_record_starts_new_line_after_a_partial_one(tmp_path: Path) -> None:
+    out_path = tmp_path / "runs.jsonl"
+    out_path.write_bytes(b'{"task":')
+
+    append_record(_finished_result(), out_path, model="gemini-test")
+
+    partial, last = out_path.read_bytes().splitlines()
+    assert partial == b'{"task":'
+    data = json.loads(last)
+    assert data["run_id"] == "run-1"
+    # A fixed non-zero value: a fake run can be too quick for the clock to measure.
+    assert data["duration_seconds"] == 1.5
+
+
+def test_append_record_excludes_history_file_contents_and_host_paths(
+    sample_task_dir: Path, tmp_path: Path
+) -> None:
+    out_path = tmp_path / "runs.jsonl"
+    secret_code = "def add(a: int, b: int) -> int:\n    return a + b  # UNIQUE_SECRET_MARKER\n"
+
+    run_task(
+        sample_task_dir,
+        llm=FakeLLM(
+            [
+                _write_solution("c1", code=secret_code),
+                text_response("UNIQUE_ASSISTANT_MARKER"),
+            ]
+        ),
+        sandbox=FakeSandbox([passing_test_result(passed=2)]),
+        mode="loop",
+        limits=_DEFAULT_LIMITS,
+        workspaces_root=tmp_path / "workspaces",
+        record=functools.partial(append_record, path=out_path, model="gemini-test"),
+    )
+
+    raw = out_path.read_text(encoding="utf-8")
+    assert "history" not in raw
+    assert "UNIQUE_SECRET_MARKER" not in raw
+    assert "UNIQUE_ASSISTANT_MARKER" not in raw
+    # JSON doubles backslashes, so search for the escaped form of each host path.
+    for host_path in (tmp_path, sample_task_dir):
+        assert json.dumps(str(host_path))[1:-1] not in raw
