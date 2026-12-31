@@ -1,0 +1,13 @@
+﻿# 06. Coding agent
+
+**Level:** Intermediate
+
+## Goal
+An agent that writes code, runs tests in a sandbox (Docker), reads the errors, and fixes them.
+
+## You'll learn
+Iterative self-correction with a concrete, measurable feedback loop.
+
+## Notes: what failed / what I learned
+- (fill in as you build)
+
