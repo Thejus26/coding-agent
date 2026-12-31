@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform linux -- Python 3.10.22, pytest-8.3.5, pluggy-1.5.0
+rootdir: /work
+collected 1 item
+
+tests/test_sample.py F                                                   [100%]
+
+=================================== FAILURES ===================================
+__________________________________ test_noisy __________________________________
+
+    def test_noisy():
+        print('a\tb \x1b[31mred\x07 \x9b2J', __file__)
+>       assert False
+E       assert False
+
+tests/test_sample.py:3: AssertionError
+----------------------------- Captured stdout call -----------------------------
+a	b [31mred 2J /work/tests/test_sample.py
+=========================== short test summary info ============================
+FAILED tests/test_sample.py::test_noisy - assert False
+============================== 1 failed in 0.06s ===============================
