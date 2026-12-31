@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -26,18 +26,50 @@ def _listed_files() -> list[str]:
 def _make_symlink_or_skip(link: Path, target: Path, *, is_dir: bool = False) -> None:
     try:
         os.symlink(target, link, target_is_directory=is_dir)
-    except OSError:
-        pytest.skip("OS does not permit creating symlinks in this environment")
+    except OSError as exc:
+        # 1314: Windows "a required privilege is not held". Anything else is a broken test.
+        if getattr(exc, "winerror", None) != 1314 and not isinstance(exc, PermissionError):
+            raise
+        pytest.skip(f"cannot create symlinks: {exc.strerror}")
 
 
-def _make_dir_link(link: Path, target: Path) -> None:
-    """Create a junction on Windows (no privilege needed), a symlink elsewhere."""
-    if sys.platform == "win32":
-        import _winapi
+@pytest.fixture
+def make_dir_link() -> Iterator[Callable[[Path, Path], None]]:
+    """Create junctions on Windows (no privilege needed), symlinks elsewhere.
 
-        _winapi.CreateJunction(str(target), str(link))
-    else:
-        os.symlink(target, link, target_is_directory=True)
+    The links are removed on teardown, so tmp_path cleanup never follows one.
+    """
+    links: list[Path] = []
+
+    def make(link: Path, target: Path) -> None:
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(target, link, target_is_directory=True)
+        links.append(link)
+
+    yield make
+
+    for link in links:
+        # lexists, not exists: a dangling junction must be removed too.
+        if os.path.lexists(link):
+            if sys.platform == "win32":
+                link.rmdir()
+            else:
+                link.unlink()
+
+
+def test_symlink_helper_does_not_skip_other_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object, **kwargs: object) -> None:
+        raise FileExistsError("already there")
+
+    monkeypatch.setattr(os, "symlink", fail)
+    with pytest.raises(FileExistsError):
+        _make_symlink_or_skip(tmp_path / "link", tmp_path / "target")
 
 
 def test_copies_only_listed_files_byte_for_byte(sample_task_dir: Path, tmp_path: Path) -> None:
@@ -138,9 +170,11 @@ def test_paths_differing_only_in_case_refused(sample_task_dir: Path, tmp_path: P
     assert not ws_root.exists()
 
 
-def test_linked_parent_refused(sample_task_dir: Path, tmp_path: Path) -> None:
+def test_linked_parent_refused(
+    sample_task_dir: Path, tmp_path: Path, make_dir_link: Callable[[Path, Path], None]
+) -> None:
     # The link points inside the source, so only the link check can refuse it.
-    _make_dir_link(sample_task_dir / "linked", sample_task_dir / "solution")
+    make_dir_link(sample_task_dir / "linked", sample_task_dir / "solution")
 
     ws_root = tmp_path / "workspaces"
     with pytest.raises(TaskError, match="symlink or junction"):
@@ -148,9 +182,11 @@ def test_linked_parent_refused(sample_task_dir: Path, tmp_path: Path) -> None:
     assert not ws_root.exists()
 
 
-def test_linked_source_folder_refused(sample_task_dir: Path, tmp_path: Path) -> None:
+def test_linked_source_folder_refused(
+    sample_task_dir: Path, tmp_path: Path, make_dir_link: Callable[[Path, Path], None]
+) -> None:
     linked_source = tmp_path / "linked source"
-    _make_dir_link(linked_source, sample_task_dir)
+    make_dir_link(linked_source, sample_task_dir)
 
     ws_root = tmp_path / "workspaces"
     with pytest.raises(TaskError, match="symlink or junction"):
@@ -295,7 +331,17 @@ def test_paths_with_spaces_work(sample_task_dir: Path, tmp_path: Path) -> None:
         "solution/./app.py",
         "..",
         "../outside.txt",
+        "solution/../../outside.txt",
+        # These three reach the real outside file: the root is tmp_path/ws/guard-1.
+        "../../outside.txt",
+        "solution/../../../outside.txt",
+        "solution/..\\..\\..\\outside.txt",
         "solution/../task.md",
+        "/etc/passwd",
+        "C:/x",
+        "C:x",
+        "\\\\server\\share\\x",
+        "solution/..\\..\\outside.txt",
         "CON",
         "CON.txt",
         "CONIN$",
@@ -303,7 +349,9 @@ def test_paths_with_spaces_work(sample_task_dir: Path, tmp_path: Path) -> None:
         "PRN",
         "AUX",
         "NUL",
+        "nul.py",
         "COM0",
+        "COM1.txt",
         "COM9.py",
         "LPT0",
         "LPT9.txt",
@@ -318,14 +366,28 @@ def test_paths_with_spaces_work(sample_task_dir: Path, tmp_path: Path) -> None:
         "CON .txt",
         "solution/NUL/x.py",
         "solution./app.py",
+        "solution/" + "a" * 300 + ".py",
     ],
 )
-def test_guard_refuses_unsafe_paths(sample_task_dir: Path, tmp_path: Path, bad_path: str) -> None:
+def test_guard_refuses_unsafe_paths(
+    sample_task_dir: Path,
+    tmp_path: Path,
+    snapshot_tmp: Callable[[], dict[str, bytes]],
+    bad_path: str,
+) -> None:
     ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="guard-1")
-    with pytest.raises(ToolExecutionError, match="^path is not allowed$"):
+    before = snapshot_tmp()
+    # The model is shown str(exc) only, so the host-path checks do not inspect __cause__.
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$") as read_exc:
         ws.read_text(bad_path, max_chars=1000)
-    with pytest.raises(ToolExecutionError, match="^path is not allowed$"):
+    assert str(tmp_path) not in str(read_exc.value)
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$") as write_exc:
         ws.write_text(bad_path, "x", max_chars=1000)
+    assert str(tmp_path) not in str(write_exc.value)
+    assert snapshot_tmp() == before
+    # The snapshot reads main streams only, so look for an alternate data stream directly.
+    if sys.platform == "win32" and bad_path.endswith(":stream"):
+        assert not (ws.root / bad_path).exists()
 
 
 def test_traversal_read_refused_without_leaking_host_path(
@@ -342,11 +404,13 @@ def test_traversal_read_refused_without_leaking_host_path(
     assert outside.read_text(encoding="utf-8") == "secret"
 
 
-def test_junction_inside_workspace_refused(sample_task_dir: Path, tmp_path: Path) -> None:
+def test_junction_inside_workspace_refused(
+    sample_task_dir: Path, tmp_path: Path, make_dir_link: Callable[[Path, Path], None]
+) -> None:
     # The link stays inside the root and leads to a known path: only the link check can refuse.
     ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="link-1")
     (ws.root / "solution").rename(ws.root / "real")
-    _make_dir_link(ws.root / "solution", ws.root / "real")
+    make_dir_link(ws.root / "solution", ws.root / "real")
     original = (ws.root / "real" / "app.py").read_bytes()
 
     with pytest.raises(ToolExecutionError, match="^path is not allowed$"):
@@ -368,10 +432,12 @@ def test_file_symlink_inside_workspace_refused(sample_task_dir: Path, tmp_path: 
         ws.read_text("solution/app.py", max_chars=100)
 
 
-def test_dangling_junction_refused(sample_task_dir: Path, tmp_path: Path) -> None:
+def test_dangling_junction_refused(
+    sample_task_dir: Path, tmp_path: Path, make_dir_link: Callable[[Path, Path], None]
+) -> None:
     ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="link-3")
     (ws.root / "solution").rename(ws.root / "gone")
-    _make_dir_link(ws.root / "solution", ws.root / "gone")
+    make_dir_link(ws.root / "solution", ws.root / "gone")
     (ws.root / "gone" / "app.py").unlink()
     (ws.root / "gone").rmdir()
 
@@ -380,13 +446,16 @@ def test_dangling_junction_refused(sample_task_dir: Path, tmp_path: Path) -> Non
 
 
 def test_containment_refuses_escape_without_link_check(
-    sample_task_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    sample_task_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    make_dir_link: Callable[[Path, Path], None],
 ) -> None:
     ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="link-4")
     outside = tmp_path / "outside_dir"
     outside.mkdir()
     (outside / "secret.txt").write_text("secret", encoding="utf-8")
-    _make_dir_link(ws.root / "out", outside)
+    make_dir_link(ws.root / "out", outside)
     monkeypatch.setattr("coding_agent.workspace._is_link_stat", lambda path: False)
 
     with pytest.raises(ToolExecutionError, match="^path is not allowed$"):
@@ -568,3 +637,137 @@ def test_round_trip_newlines_and_empty_write(sample_task_dir: Path, tmp_path: Pa
         written = ws.write_text("solution/app.py", text, max_chars=100)
         assert written == len(text)
         assert ws.read_text("solution/app.py", max_chars=100) == text
+
+
+def test_real_outside_absolute_path_refused(
+    sample_task_dir: Path,
+    tmp_path: Path,
+    snapshot_tmp: Callable[[], dict[str, bytes]],
+) -> None:
+    outside = tmp_path / "outside.txt"
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="abs-1")
+    before = snapshot_tmp()
+    for candidate in (str(outside), outside.as_posix()):
+        with pytest.raises(ToolExecutionError, match="^path is not allowed$") as read_exc:
+            ws.read_text(candidate, max_chars=100)
+        assert str(tmp_path) not in str(read_exc.value)
+        with pytest.raises(ToolExecutionError, match="^path is not allowed$") as write_exc:
+            ws.write_text(candidate, "pwned", max_chars=100)
+        assert str(tmp_path) not in str(write_exc.value)
+    assert snapshot_tmp() == before
+
+
+@pytest.mark.parametrize("target", ["Solution/x.py", "solution/X.PY", "TASK.JSON"])
+def test_case_tricks_refused_without_changes(
+    sample_task_dir: Path,
+    tmp_path: Path,
+    snapshot_tmp: Callable[[], dict[str, bytes]],
+    target: str,
+) -> None:
+    # A real solution/x.py, so both spellings would hit a file if matching ignored case.
+    (sample_task_dir / "solution" / "x.py").write_text("x = 1\n", encoding="utf-8")
+    files = [*_listed_files(), "solution/x.py"]
+    ws = create_workspace(sample_task_dir, files, tmp_path / "ws", run_id="case-2")
+    before = snapshot_tmp()
+    with pytest.raises(ToolExecutionError, match="^file not found$") as read_exc:
+        ws.read_text(target, max_chars=100)
+    assert str(tmp_path) not in str(read_exc.value)
+    with pytest.raises(
+        ToolExecutionError, match="^only existing solution files can be written$"
+    ) as write_exc:
+        ws.write_text(target, "changed", max_chars=100)
+    assert str(tmp_path) not in str(write_exc.value)
+    assert snapshot_tmp() == before
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["conftest.py", "solution/conftest.py", "solution/pytest.py", "tests/test_new.py"],
+)
+def test_shadowing_paths_refused_without_changes(
+    sample_task_dir: Path,
+    tmp_path: Path,
+    snapshot_tmp: Callable[[], dict[str, bytes]],
+    target: str,
+) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="shd-1")
+    before = snapshot_tmp()
+    with pytest.raises(ToolExecutionError, match="^file not found$") as read_exc:
+        ws.read_text(target, max_chars=100)
+    assert str(tmp_path) not in str(read_exc.value)
+    with pytest.raises(
+        ToolExecutionError, match="^only existing solution files can be written$"
+    ) as write_exc:
+        ws.write_text(target, "shadow", max_chars=100)
+    assert str(tmp_path) not in str(write_exc.value)
+    assert snapshot_tmp() == before
+
+
+def test_junction_inside_workspace_pointing_outside_refused(
+    sample_task_dir: Path,
+    tmp_path: Path,
+    snapshot_tmp: Callable[[], dict[str, bytes]],
+    make_dir_link: Callable[[Path, Path], None],
+) -> None:
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    (outside_dir / "secret.txt").write_text("do not touch", encoding="utf-8")
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="jout-1")
+    link = ws.root / "escape"
+    make_dir_link(link, outside_dir)
+    before = snapshot_tmp()
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$") as read_exc:
+        ws.read_text("escape/secret.txt", max_chars=100)
+    assert str(tmp_path) not in str(read_exc.value)
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$") as write_exc:
+        ws.write_text("escape/secret.txt", "pwned", max_chars=100)
+    assert str(tmp_path) not in str(write_exc.value)
+    assert snapshot_tmp() == before
+
+
+def test_junction_for_solution_pointing_outside_refused(
+    sample_task_dir: Path,
+    tmp_path: Path,
+    snapshot_tmp: Callable[[], dict[str, bytes]],
+    make_dir_link: Callable[[Path, Path], None],
+) -> None:
+    outside_sol = tmp_path / "outside_sol"
+    outside_sol.mkdir()
+    (outside_sol / "app.py").write_text("outside code", encoding="utf-8")
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="jsol-1")
+    real_sol = ws.root / "real_sol"
+    (ws.root / "solution").rename(real_sol)
+    link = ws.root / "solution"
+    make_dir_link(link, outside_sol)
+    before = snapshot_tmp()
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$") as read_exc:
+        ws.read_text("solution/app.py", max_chars=100)
+    assert str(tmp_path) not in str(read_exc.value)
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$") as write_exc:
+        ws.write_text("solution/app.py", "pwned", max_chars=100)
+    assert str(tmp_path) not in str(write_exc.value)
+    assert snapshot_tmp() == before
+
+
+def test_file_symlink_to_outside_refused(
+    sample_task_dir: Path,
+    tmp_path: Path,
+    snapshot_tmp: Callable[[], dict[str, bytes]],
+) -> None:
+    outside = tmp_path / "outside.txt"
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="sym-1")
+    target = ws.root / "solution" / "app.py"
+    target.unlink()
+    _make_symlink_or_skip(target, outside, is_dir=False)
+    try:
+        before = snapshot_tmp()
+        with pytest.raises(ToolExecutionError, match="^path is not allowed$") as read_exc:
+            ws.read_text("solution/app.py", max_chars=100)
+        assert str(tmp_path) not in str(read_exc.value)
+        with pytest.raises(ToolExecutionError, match="^path is not allowed$") as write_exc:
+            ws.write_text("solution/app.py", "pwned", max_chars=100)
+        assert str(tmp_path) not in str(write_exc.value)
+        assert snapshot_tmp() == before
+    finally:
+        if target.is_symlink():
+            target.unlink()
