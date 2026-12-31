@@ -1,16 +1,68 @@
-# Current Feature
+# Current Feature: write-file-tool
 
 ## Status
 
-Not Started
+In Progress
 
 ## Goals
 
-<!-- Run /feature load <spec> to load a feature. -->
+Source: `context/specs/19-write-file-tool.md` (roadmap Task 4.5). Branch: `feature/write-file-tool`.
+
+### Deliverables
+
+1. `src/coding_agent/tools/write_file.py`: `write_file_tool(workspace: Workspace) -> ToolFunction`, the only tool that changes anything.
+2. `tests/test_write_file.py`.
+
+### Key Signatures
+
+- `Workspace.write_text(path: str, content: str, *, max_chars: int) -> int` (existing; returns characters written)
+- `ToolFunction(schema=ToolSchema(...), handler=...)` from `tools/registry.py`
+- `MAX_FILE_CHARS = 8000` from `config.py`
+- Pattern to follow: `tools/read_file.py`
+
+### Behaviour
+
+- Calls `workspace.write_text(path, content, max_chars=MAX_FILE_CHARS)`; content is not cleaned or reformatted, newlines written as sent.
+- Success returns `Wrote N characters to <path>.`
+- Empty content is allowed.
+- Content is never logged or put in errors.
+
+### Errors
+
+All refusals leave the workspace unchanged and reach the model as a tool result.
+
+- `ToolExecutionError` from `write_text` (propagate untouched): tests, `task.md`, `task.json`, new files, outside paths, content over the limit, content not encodable as UTF-8, failed disk write (file may be partly written).
+- `ToolExecutionError` from the tool: content holding a NUL character.
+- `InvalidArgumentsError` from the registry: missing, extra or wrong-type arguments.
+
+### Tool Schema
+
+Name `write_file`. Description says the whole file is replaced (a fragment will not patch it).
+
+```json
+{"type": "object", "properties": {"path": {"type": "string", "minLength": 1}, "content": {"type": "string"}}, "required": ["path", "content"], "additionalProperties": false}
+```
+
+Example: `{"path": "solution/roman.py", "content": "def to_roman(n): ..."}` -> `Wrote 212 characters to solution/roman.py.`
+
+### Test Scenarios (tmp_path task, no LLM or Docker)
+
+- Multi-line round trip with tabs and `\r\n`, byte for byte.
+- Each refusal (test file, `task.md`, `task.json`, new file, outside path, too large, non-UTF-8, NUL) leaves the workspace unchanged.
+- Exactly `MAX_FILE_CHARS` succeeds; one over is refused.
+- Empty content succeeds; shorter content leaves no old tail.
+- Missing and extra arguments raise `InvalidArgumentsError`.
+- Content absent from logs and errors.
+- Original task folder unchanged.
 
 ## Notes
 
-<!-- Design constraints, module boundaries, API behavior, or tool-schema requirements. -->
+- Boundaries: the tool imports `config`, `models`, `tools.registry` and `workspace`. Path rules stay in `workspace.py` (spec 06). Registration is spec 21.
+- Non-goals: partial edits, search and replace, create, delete, rename, checking code correctness.
+- Written code is never imported or run on the host.
+- NUL check stays in the tool (requirement 7). Spec 06 `write_text` does not refuse NUL although `read_text` does; moving the check there is the alternative.
+- `read_file` caps `path` at `maxLength: 200`; spec 19's schema has no cap. Follow spec 19.
+- The LLM client's argument byte limit may reject very large or non-ASCII content before the tool sees it.
 
 ## History
 
