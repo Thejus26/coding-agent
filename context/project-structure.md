@@ -55,12 +55,14 @@ Everything below `context/` is planned unless it already exists.
 │   ├── feature-history.md    # archive of completed features
 │   ├── research/             # (planned) research prompts for /research
 │   └── specs/                # (planned) spec-roadmap.md (task list) + feature specs
-├── docker/                   # (planned) Dockerfile for the sandbox image
-├── docs/                     # (planned) write-ups and saved live runs
-│   ├── llm-provider.md
-│   ├── scenarios.md
-│   ├── results.md            # one-shot vs fix-loop comparison
-│   └── transcripts/
+├── docker/
+│   └── Dockerfile            # sandbox image
+├── docs/                     # write-ups and saved live runs
+│   ├── sandbox.md            # Docker behaviour the sandbox relies on
+│   ├── llm-provider.md       # (planned)
+│   ├── scenarios.md          # (planned)
+│   ├── results.md            # (planned) one-shot vs fix-loop comparison
+│   └── transcripts/          # (planned)
 ├── tasks/                    # (planned) the practice tasks, committed
 ├── scripts/                  # (planned) run_all.py (may print)
 ├── data/                     # workspaces and run results (git-ignored)
@@ -176,4 +178,4 @@ When a feature adds, moves or removes a module, update sections 2 and 3 in the s
 Open decisions from `project-overview.md` that will change this repository once settled:
 - **Task set**: affects `tasks/` and `docs/results.md`.
 - **Rate limits**: affects `scripts/run_all.py` (pacing, resume) and `llm.py` retries.
-- **Sandbox image and limits**: affects `docker/Dockerfile`, `sandbox.py` and `config.py`.
+- **Sandbox image and limits**: image decided (`python:3.10-slim`); limits (`512m` memory, `1` CPU, `128` PIDs) provisional until spec 13. Affects `docker/Dockerfile`, `sandbox.py` and `config.py`.

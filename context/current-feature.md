@@ -1,16 +1,51 @@
-# Current Feature
+# Current Feature: sandbox-image-and-settings-decision
 
 ## Status
 
-Not Started
+In Progress
 
 ## Goals
 
-<!-- Define measurable criteria and deliverables for the next feature -->
+Spec: `context/specs/09-sandbox-image-and-settings-decision.md` (roadmap task 3.1, estimate 4 h).
+
+**Deliverables**
+
+1. **M1, decision recorded**: `context/project-overview.md` (open questions) and `context/project-structure.md` section 6 state the same image (`python:3.10-slim`) and limits (memory `512m`, CPU `1`, PIDs `128`). The image is decided; the limits stay provisional until spec 13.
+2. **M2, `docker/Dockerfile`**:
+   - `FROM` a `python:3.10` slim tag pinned to a patch version.
+   - `pytest` and every package it needs, each pinned with `==`.
+   - Non-root user with a fixed numeric ID, set as the default user.
+   - Empty `/work` directory.
+   - No project file, secret or environment variable copied in.
+3. **M3, `docs/sandbox.md`**, with headings `Image`, `Run flags`, `Exit codes`, `Windows mounts`, `Stopping a container`, `Unverified`, `Revisit when`. Each claim has a source and date, covering:
+   - Every flag in `context/coding-standards.md` section 4.4, plus `--pull never` and `--memory-swap`.
+   - `docker run` exit codes for a stopped daemon, a missing image, a bad flag and a killed container.
+   - Bind mounts on Windows paths with spaces.
+   - Killing and removing a container by name.
+   - Anything not confirmed from official docs or by trying it goes under `Unverified`.
+
+**Key signatures and errors**: none. This feature adds no Python code, tool or `CodingAgentError` use.
+
+**Acceptance checks** (manual, need Docker Desktop with Linux containers)
+
+| Command | Expected |
+|---|---|
+| `docker build -t coding-agent-sandbox docker/` | exit 0 |
+| `docker run --rm coding-agent-sandbox id -u` | a number other than `0` |
+| `docker run --rm --network none coding-agent-sandbox python -m pytest --version` | the pinned version |
+| build with Docker Desktop stopped | fails with Docker's own message, no host fallback |
+
+Offline gates (pytest, ruff, format, mypy) stay green.
 
 ## Notes
 
-<!-- Design constraints, module boundaries, API behavior, or tool-schema requirements -->
+- Branch: `feature/sandbox-image-and-settings-decision`.
+- Out of scope: building `docker run` arguments (spec 10), running containers from code (spec 11), proving isolation (spec 13), package installs, other languages.
+- Only the image build needs network access.
+- If the base image pull fails or is rate limited, retry later. Do not switch base without asking.
+- Never prune or remove other images or containers on this machine.
+- Assumptions to settle at implementation: the patch version, the user ID, the `/work` path, and pinning by tag (a digest would be stricter).
+- Revisit when: a task needs another package, Python 3.10 images stop being updated, or the Docker tests show the limits are wrong.
 
 ## History
 
