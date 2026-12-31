@@ -1,14 +1,66 @@
-# Current Feature
+# Current Feature: sandbox-protocol-and-command-builder
 
 ## Status
 
-Not Started
+In Progress
 
 ## Goals
 
-<!-- Load a feature with /feature load <spec-or-description> -->
+Spec: `context/specs/10-sandbox-protocol-and-command-builder.md` (roadmap task 3.2, branch `feature/sandbox-protocol-and-command-builder`).
+
+**Deliverables**
+
+1. `src/coding_agent/sandbox.py`: `Sandbox` protocol and `DockerSandbox` with a private command builder. No processes are started.
+2. `tests/test_sandbox.py`: offline tests (no Docker).
+
+**Key signatures**
+
+```python
+class Sandbox(Protocol):
+    def run_tests(self, workspace: Path) -> TestResult: ...
+
+class DockerSandbox:
+    def __init__(self, *, image: str, timeout_seconds: int, memory: str, cpus: int,
+                 pids_limit: int, output_limit_chars: int) -> None: ...
+    def run_tests(self, workspace: Path) -> TestResult: ...
+    def _build_command(self, workspace: Path) -> list[str]: ...
+```
+
+Existing: `models.TestResult` (`src/coding_agent/models.py`), `errors.SandboxError`, `FakeSandbox(script)` in `tests/fakes.py`.
+
+**Command list** (exact order, as in spec section 8)
+
+`docker run --rm --pull never --name coding-agent-<hex> --network none --read-only --tmpfs /tmp:rw,size=<size> --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --memory <m> --memory-swap <m> --cpus <c> --pids-limit <n> --mount type=bind,source=<ws>/solution,target=/work/solution,readonly --mount type=bind,source=<ws>/tests,target=/work/tests,readonly --workdir /work --env PYTHONPATH=/work/solution --env PYTHONDONTWRITEBYTECODE=1 --env PYTHONUNBUFFERED=1 <empty proxy variables> <image> python -m pytest -p no:cacheprovider --color=no tests`
+
+Each flag and its value are separate list items.
+
+**Errors**
+
+`SandboxError` when a mount source is missing or unreadable, is a link, is not a directory or its path contains a comma, and when a constructor value is invalid. Raised before any process starts, with no host path in the message.
+
+**Test scenarios**
+
+- Whole list equals the expected list (name suffix checked by pattern).
+- Two builds give different container names.
+- A workspace path with spaces stays one argument per mount.
+- Comma path, missing `solution/`, missing `tests/` and a file in place of a folder each raise `SandboxError`.
+- A canary host environment variable (name and value) appears nowhere in the list.
+- No item contains `--privileged`, `docker.sock` or `--env-file`.
+- `FakeSandbox` passed where `Sandbox` is expected; checked with `$env:MYPYPATH='src'; .\.venv\Scripts\python.exe -m mypy src tests/test_sandbox.py`, since `mypy src` does not cover `tests/`.
 
 ## Notes
+
+- Imports: standard library, `models`, `errors` only. Not `config`; limits arrive as constructor arguments, all required.
+- Never `shell=True`; model-controlled text never becomes an argument.
+- Mount only `<workspace>/solution` and `<workspace>/tests`, both `readonly`, `--mount type=bind`.
+- Docker does not reliably fail on a missing mount source (`docs/sandbox.md`, Windows mounts), so the builder checks it.
+- Container user is `1000:1000`, matching `docker/Dockerfile`.
+- Timeout and output limit are stored only; spec 11 enforces them.
+- Proposed, not fixed by the spec:
+  - `/tmp` tmpfs size `64m` (spec leaves it to implementation; spec 13 may change it).
+  - `run_tests` builds the command (so refusals apply), then raises `SandboxError` saying execution is not implemented until spec 11. It fails closed and never runs on the host.
+  - A relative workspace path is made absolute with `Path.absolute()`, since `--mount` needs an absolute source.
+- Out of scope: starting processes, timeouts, cleanup (spec 11), result parsing (spec 12), isolation proof (spec 13).
 
 <!-- Design constraints, module boundaries, API behavior, or tool-schema requirements -->
 
