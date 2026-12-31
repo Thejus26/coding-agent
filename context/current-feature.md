@@ -1,16 +1,92 @@
-# Current Feature
+# Current Feature: run-tests-tool
 
 ## Status
 
-Not Started
+In Progress
 
 ## Goals
 
-<!-- Populated when a feature is loaded with /feature load -->
+Spec: `context/specs/20-run-tests-tool.md` (roadmap Task 4.6). Branch: `feature/run-tests-tool`. Estimate: 4.5 h.
+
+### Deliverables
+
+- `src/coding_agent/tools/run_tests.py`: `RunCounter` and the `run_tests` tool factory.
+- `tests/test_run_tests.py`: offline tests with `FakeSandbox`.
+
+### Key signatures
+
+New (proposed):
+
+```python
+@dataclass
+class RunCounter:
+    used: int = 0
+
+def run_tests_tool(
+    sandbox: Sandbox,
+    workspace_root: Path,
+    counter: RunCounter,
+    *,
+    max_runs: int,
+    max_chars: int,
+) -> ToolFunction: ...
+```
+
+Existing:
+
+- `Sandbox.run_tests(workspace: Path) -> TestResult` (`sandbox.py`); pass `Workspace.root`.
+- `TestResult(exit_code, passed, failed, errors, skipped, timed_out, output)` (`models.py`).
+- `clean_text(text)`, `truncate_middle(text, max_chars)` (`tools/_text.py`).
+- `ToolFunction(schema, handler)` (`tools/registry.py`).
+
+### Tool schema
+
+```json
+{"name": "run_tests", "parameters": {"type": "object", "properties": {}, "additionalProperties": false}}
+```
+
+Description (proposed): "Run the task's tests in the sandbox and return the counts and output."
+Example call: `run_tests` with `{}`. Example result:
+
+```
+2 passed, 1 failed, 0 errors, 0 skipped. Exit code 1. Test runs left: 4.
+<test output>
+```
+
+### Behaviour
+
+- [ ] A call that reaches the sandbox increments `counter.used`, including one that raises `SandboxError`.
+- [ ] Once `max_runs` is used, return `No test runs left.` as a normal result, with no sandbox call and no increment.
+- [ ] First line: counts, exit code, runs left. Then the output. Empty output gives the first line only.
+- [ ] Output goes through `clean_text`, then `truncate_middle`; the **whole** result (first line included) is at most `max_chars`.
+- [ ] Failing tests, syntax errors and timeouts are normal results.
+- [ ] Log counts, exit code, timed-out flag, duration and run number; never the output.
+
+### Errors
+
+- `SandboxError`: passes through the handler and registry unchanged; the run stops.
+- `InvalidArgumentsError`: raised by `ToolRegistry.execute` for any extra argument; reaches the model as `Error: ...`.
+
+### Test scenarios
+
+- [ ] Pass, failure, syntax error and timeout each return the right first line and output.
+- [ ] Long output: result is within the cap, with the first and last failure kept.
+- [ ] Control characters are removed.
+- [ ] Sixth call is refused; `FakeSandbox.calls` has exactly five entries.
+- [ ] `SandboxError` passes through `ToolRegistry.execute`.
+- [ ] Extra arguments are refused without a sandbox call.
+- [ ] Empty output returns only the first line.
+- [ ] Logs contain no test output.
+- [ ] `pytest`, `ruff check`, `ruff format --check` and `mypy src` pass.
 
 ## Notes
 
-<!-- Design constraints, module boundaries, API behavior, or tool-schema requirements -->
+- `run_tests.py` must not import `config`. The caller passes `MAX_TEST_RUNS` (default 5, env-overridable up to 20) and `MAX_OBSERVATION_CHARS` (8000).
+- Stdlib only; no new dependency. The module starts no process (only `sandbox.py` does).
+- `RunCounter` is the proposed way for the runner (roadmap task 6.3) to read the number of runs; no source defines it.
+- Assumed by the spec: the first line's format and the refusal wording.
+- Out of scope: registration in `build_default_registry` (spec 21, loop mode only), container running and parsing (specs 10 to 12), final grading (task 6.2), running single tests.
+- Test fakes already exist in `tests/fakes.py`: `FakeSandbox`, `passing_test_result`, `failing_test_result`, `syntax_error_test_result`, `timeout_test_result`.
 
 ## History
 
