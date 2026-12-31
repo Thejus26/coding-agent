@@ -112,7 +112,7 @@ Add a module only when a feature needs it.
 | Module | Responsibility | May import | Must not import |
 |---|---|---|---|
 | `cli.py` | Parse arguments (task folder, `--mode`, `-v`), configure logging on `stderr`, wire settings, LLM and sandbox, print the outcome, map errors to exit codes | `runner`, `llm`, `sandbox`, `config`, `errors` | individual tool modules |
-| `runner.py` | Load the task, create the workspace, build the registry for the mode, run the agent, grade, append the result record | `task`, `workspace`, `agent`, `tools`, `sandbox`, `models`, `errors` | `cli` |
+| `runner.py` | Load the task, create the workspace, build the registry for the mode, run the agent, grade, append the result record | `task`, `workspace`, `agent`, `tools`, `sandbox`, `models`, `errors`, `llm` (`LLMClient`), `logtext` | `cli` |
 | `task.py` | Load and validate a task folder | `models`, `errors` | `agent`, `tools`, `sandbox` |
 | `agent.py` | Keep immutable message `history`, expose `SYSTEM_PROMPT`, call the LLM, dispatch tool requests in order, enforce `max_iterations`, truncate observations, log | `llm` (`LLMClient`), `logtext`, `models`, `tools.registry`, `errors` | `cli`, `runner`, `config`, individual tool modules |
 | `llm.py` | `LLMClient` protocol, Gemini client, `build_llm_client`: requests, timeout, response size cap, bounded retries, secret-safe error mapping | `httpx`, `models`, `config`, `errors` | `agent`, `tools` |
