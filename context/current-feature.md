@@ -1,16 +1,69 @@
-# Current Feature
+# Current Feature: list-files-tool
 
 ## Status
 
-Not Started
+In Progress
 
 ## Goals
 
-<!-- Loaded via /feature load -->
+Spec: `context/specs/17-list-files-tool.md` (roadmap Sprint 4, Task 4.3). Branch: `feature/list-files-tool`. Estimate: 2.5 h.
+
+### Deliverables
+
+1. `src/coding_agent/tools/list_files.py`: the `list_files` tool (schema and handler).
+2. `tests/test_list_files.py`.
+
+### Key signatures
+
+- Existing: `Workspace.list_files(self) -> list[tuple[str, int]]` (sorted, `task.json` excluded; raises `ToolExecutionError("could not list files")` when a file cannot be stat'ed).
+- Existing: `ToolFunction(schema: ToolSchema, handler: Callable[..., str])`; `ToolRegistry.register(tool)` / `execute(name, arguments) -> str`.
+- Existing: `safe_log_text(text: str) -> str` (`coding_agent.logtext`, caps at `MAX_LOG_CHARS = 200`).
+- New (proposed name, the spec gives none): `list_files_tool(workspace: Workspace) -> ToolFunction`.
+
+### Behaviour
+
+- One line per file, `<path> (<size> bytes)`, in the workspace's sorted order; each path goes through `safe_log_text`.
+- An empty listing returns `No files.` as a normal result.
+- The tool only reads and calls no `Path` or `os` function itself.
+
+### Errors
+
+- `ToolExecutionError("the workspace could not be listed")` for an `OSError` or missing workspace, with no host path. The tool must also catch the workspace's own `ToolExecutionError` to give this message.
+- `InvalidArgumentsError` for any argument, raised by the registry from the schema.
+
+### Tool schema
+
+```json
+{"name": "list_files", "parameters": {"type": "object", "properties": {}, "additionalProperties": false}}
+```
+
+Example call `{}` returns:
+
+```
+solution/roman.py (120 bytes)
+task.md (540 bytes)
+tests/test_roman.py (610 bytes)
+```
+
+### Test scenarios
+
+No LLM is involved, so no fake client is needed; use `tmp_path` workspaces.
+
+- Sample workspace lists `task.md`, the solution and the test, sorted, with correct sizes.
+- `task.json` is absent.
+- `{"path": ".."}` through the registry raises `InvalidArgumentsError`.
+- An unusual file name (format character, over 200 characters if the OS allows) is cleaned and capped.
+- A removed workspace raises `ToolExecutionError` with the fixed message and no host path.
+- An empty listing returns `No files.`.
+- A file deleted during the run gives the safe error, not a crash.
+- Repeated calls return the same result.
 
 ## Notes
 
-<!-- Design constraints, module boundaries, API behavior, or tool-schema requirements -->
+- Imports allowed: `coding_agent.workspace`, `tools.registry`, `models`, `errors`, `logtext`. Never `agent`, `llm` or `sandbox`.
+- No new dependency and no config value. `mypy --strict` must pass.
+- Registration in `build_default_registry` is spec 21, not this feature.
+- Known limit: `safe_log_text` also collapses whitespace runs, so a name with repeated or edge spaces is shown differently from the real one, and a later `read_file` with the shown name would not match.
 
 ## History
 
