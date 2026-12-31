@@ -29,13 +29,15 @@ The flags in `context/coding-standards.md` section 4.4, plus `--pull never` and 
 | `--user 1000:1000` | Non-root UID/GID (also the image default). | https://docs.docker.com/engine/containers/run/#user |
 | `--cap-drop ALL` | Drops all Linux capabilities. | https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities; local run: `CapEff` and `CapBnd` are all zeros |
 | `--security-opt no-new-privileges` | Processes cannot gain privileges. | Reference `#security-opt`; local run: `NoNewPrivs: 1` |
-| `--memory 512m` | Hard memory limit (provisional until spec 13). | https://docs.docker.com/engine/containers/resource_constraints/; local run: `memory.max` is `536870912` |
+| `--memory 512m` | Hard memory limit. | https://docs.docker.com/engine/containers/resource_constraints/; local run: `memory.max` is `536870912` |
 | `--memory-swap 512m` | Equal to `--memory`, so the container has no swap. | https://docs.docker.com/engine/containers/resource_constraints/#prevent-a-container-from-using-swap; local run: `memory.swap.max` is `0` |
-| `--cpus 1` | At most one CPU (provisional). | https://docs.docker.com/engine/containers/resource_constraints/#cpu; local run: `cpu.max` is `100000 100000` |
-| `--pids-limit 128` | Caps the number of processes, against fork bombs (provisional). | Reference (options table); local run: `pids.max` is `128` |
+| `--cpus 1` | At most one CPU. | https://docs.docker.com/engine/containers/resource_constraints/#cpu; local run: `cpu.max` is `100000 100000` |
+| `--pids-limit 128` | Caps the number of processes, against fork bombs. | Reference (options table); local run: `pids.max` is `128` |
 | `--pull never` | Never pulls, even if the image is missing. | Reference `#pull`; local run: missing image fails |
 | `--name <unique>` | Lets the runner kill and remove this container. | Reference `#name` |
 | `--rm` | Removes the container when it exits. | Reference `#rm` |
+
+**Proxy variables.** The Docker CLI copies the `proxies` entry of its config file into new containers, including any password in the URL. `--env NAME=` for `HTTP_PROXY`, `HTTPS_PROXY`, `FTP_PROXY`, `NO_PROXY` and `ALL_PROXY`, in upper and lower case, overrides it with an empty value. (Local run on 2026-12-31 with a throwaway config: the values appeared without the overrides and were empty with them; https://docs.docker.com/engine/cli/proxy/)
 
 Not used by design: `--privileged`, the Docker socket, and host environment variables. (Source: `context/coding-standards.md` section 4.4)
 
@@ -80,12 +82,16 @@ pytest's own codes (https://docs.pytest.org/en/stable/reference/exit-codes.html)
 - If the container is already gone, `docker kill` exits `1` with `No such container`, which is expected and not a sandbox failure. `docker rm -f` exits `0`. (Local run)
 - Only stop or remove containers this project started, by exact name. Never prune. (Source: `context/ai-interaction.md`)
 
+## Isolation tests
+
+`tests/test_docker_sandbox.py` (local run on 2026-12-31, `pytest -q -m docker`) tries the forbidden things in a real container. With `512m` memory, `1` CPU, `128` processes and a `64m` `/tmp`, the memory hog was killed (exit `137`), the process flood was refused and the other probes were blocked. No limit was changed. This shows that the limits stop these probes, not that every task fits inside them.
+
 ## Unverified
 
 1. The exit code and message when Docker Desktop itself is stopped. Only an unreachable pipe was tried.
 2. Whether killing the host `docker` client leaves the container running.
 3. What `docker rm -f` reports while `--rm` is still removing the same container.
-4. Whether `512m`, `1` CPU, `128` processes and a default-sized `/tmp` are enough for all 14 practice tasks, and whether they stop a hostile test (spec 13).
+4. Whether `512m`, `1` CPU, `128` processes and a `64m` `/tmp` are enough for all 14 practice tasks (spec 14).
 5. Mounting a path with other unusual characters, or on a network drive.
 
 ## Revisit when

@@ -178,4 +178,4 @@ When a feature adds, moves or removes a module, update sections 2 and 3 in the s
 Open decisions from `project-overview.md` that will change this repository once settled:
 - **Task set**: affects `tasks/` and `docs/results.md`.
 - **Rate limits**: affects `scripts/run_all.py` (pacing, resume) and `llm.py` retries.
-- **Sandbox image and limits**: image decided (`python:3.10-slim`); limits (`512m` memory, `1` CPU, `128` PIDs) provisional until spec 13. Affects `docker/Dockerfile`, `sandbox.py` and `config.py`.
+- **Sandbox image and limits**: image decided (`python:3.10-slim`); limits (`512m` memory, `1` CPU, `128` PIDs) kept after the spec 13 isolation tests; task fit is checked in spec 14. Affects `docker/Dockerfile`, `sandbox.py` and `config.py`.

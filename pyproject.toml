@@ -27,6 +27,7 @@ select = ["E", "F", "I", "B", "UP", "S", "T20"]   # T20 flags print(); S flags e
 "tests/**" = ["S101", "S105", "S106"]       # assert, and fake keys in tests
 "src/coding_agent/cli.py" = ["T201"]        # only cli.py may print
 "src/coding_agent/sandbox.py" = ["S603", "S607"]  # subprocess runs fixed docker argv list (no shell)
+"tests/test_docker_sandbox.py" = ["S603", "S607"]  # autouse fixture checks leftover containers via docker ps
 "scripts/**" = ["T201"]                     # helper scripts may print
 
 [tool.mypy]

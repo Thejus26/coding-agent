@@ -110,7 +110,7 @@ Every test run is a new container, removed afterwards:
 - `--read-only` root filesystem, with a small `tmpfs` at `/tmp`
 - only the workspace's `solution/` and `tests/` mounted, both read-only
 - non-root user, `--cap-drop ALL`, `--security-opt no-new-privileges`
-- `--memory 512m`, `--cpus 1`, `--pids-limit 128` (provisional)
+- `--memory 512m`, `--cpus 1`, `--pids-limit 128`
 - no `--privileged`, no Docker socket, no host environment variables
 - a unique name; on `TEST_TIMEOUT_SECONDS` (default `60`) the container is killed by that name, not just the `docker` client process
 

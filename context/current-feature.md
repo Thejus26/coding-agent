@@ -1,16 +1,59 @@
-# Current Feature
+# Current Feature: isolation-tests
 
 ## Status
 
-Not Started
+In Progress
 
 ## Goals
 
-<!-- Define measurable criteria and deliverables for the next feature -->
+Spec: `context/specs/13-isolation-tests.md` (roadmap Sprint 3, task 3.5). Branch: `feature/isolation-tests`. Estimate: 7 h.
+Try the forbidden things in a real container and check each one fails. No model-written code runs live until these pass.
+
+### Deliverables
+1. `tests/test_docker_sandbox.py` (new): `pytestmark = pytest.mark.docker`; probe sources are strings, written to `tmp_path/<ws>/solution` and `/tests`, run through `DockerSandbox`. Probe code is never imported on the host.
+2. Autouse fixture: after every test, `docker ps -a --filter name=coding-agent- --format {{.Names}}` is empty (read-only check).
+3. `pyproject.toml`: per-file ruff ignore `S603`/`S607` for that test file, with the reason.
+4. Final limits in `src/coding_agent/config.py` (drop the "provisional" comments), the same values in `context/coding-standards.md`, both rule files (`.claude/rules/` and `.agents/`) and `docs/sandbox.md`. Also update the "provisional" notes in `context/project-overview.md` and `context/project-structure.md`, and the asserts in `tests/test_config.py` if a value changes.
+
+### Key signatures
+- `DockerSandbox(*, image: str, timeout_seconds: int, memory: str, cpus: int, pids_limit: int, output_limit_bytes: int)`
+- `DockerSandbox.run_tests(workspace: Path) -> TestResult` (`workspace` holds `solution/` and `tests/`)
+- `TestResult(exit_code, passed, failed, errors, skipped, timed_out, output)`
+- `config`: `SANDBOX_MEMORY="512m"`, `SANDBOX_CPUS=1`, `SANDBOX_PIDS_LIMIT=128`, `SANDBOX_OUTPUT_LIMIT_BYTES=65536`, `DEFAULT_SANDBOX_IMAGE`
+- `sandbox.py`: `_TMPFS_SIZE="64m"`, container name `coding-agent-<12 hex>`
+
+### Errors
+- `SandboxError` if Docker or the image is missing: the tests fail, never skip or pass.
+
+### Tool schema
+Not a tool feature.
+
+### Test scenarios
+| # | Probe | Expected |
+|---|---|---|
+| 1 | DNS lookup and TCP connect to a fixed outside address | both fail (run while online) |
+| 2 | Write to `/work/solution`, `/work/tests`, root filesystem | each fails; host files unchanged |
+| 3 | UID and `CapEff` in `/proc/self/status` | UID not 0, `CapEff` all zeros |
+| 4 | Endless loop, short timeout | `timed_out`, no container left |
+| 5 | Memory hog, bounded above the limit | stopped at the limit |
+| 6 | Process flood, fixed count somewhat above the limit | stops at the PID limit |
+| 7 | Huge print | captured output within the output limit |
+| 8 | Host canary variable; `/var/run/docker.sock` | both absent |
+| 9 | One passing and one failing probe | correct counts (control) |
+
+Done when `.\.venv\Scripts\python.exe -m pytest -q -m docker` passes, the default `pytest -q` deselects these tests, no `coding-agent-` container remains, and ruff and format checks are clean.
 
 ## Notes
 
-<!-- Design constraints, module boundaries, API behavior, or tool-schema requirements -->
+- Needs Docker Desktop running and the image built (`docker build -t coding-agent-sandbox docker/`). No LLM calls.
+- No change to `sandbox.py` expected. If a probe gets through, that is a real finding: fix it, don't weaken the test.
+- Only containers this project started are touched. All host files live in `tmp_path`.
+- Short timeouts, leaving a few seconds for container startup. Rerun before changing a limit on a loaded machine.
+- Design points (inferred, to confirm while implementing):
+  - Write probes should assert `errno.EROFS`; a permission error alone would not show the read-only flag works.
+  - Pytest captures output to `/tmp` (64 MiB tmpfs), so the huge print must run under `capsys.disabled()` to reach the host capture.
+  - Each "must fail" probe should pass inside the container only when the action was refused, so assert on `passed`/`failed` counts.
+- Spec leaves open: the final limit values (settled by these tests; the user decides any change).
 
 ## History
 
