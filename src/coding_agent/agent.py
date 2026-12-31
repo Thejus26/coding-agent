@@ -5,8 +5,10 @@ from __future__ import annotations
 import copy
 import logging
 import sys
+import time
+from typing import Any
 
-from coding_agent.errors import MaxIterationsError, ToolError
+from coding_agent.errors import LLMError, MaxIterationsError, SandboxError, ToolError
 from coding_agent.llm import LLMClient
 from coding_agent.logtext import safe_log_text
 from coding_agent.models import Message
@@ -18,6 +20,14 @@ logger = logging.getLogger(__name__)
 # so the marker always fits.
 TRUNCATION_TEMPLATE = "... [truncated, {dropped} more characters]"
 MIN_OBSERVATION_CHARS = len(TRUNCATION_TEMPLATE.format(dropped=sys.maxsize))
+
+
+def _extract_path(arguments: dict[str, Any] | str) -> str | None:
+    """Return the string ``path`` argument if present, else ``None``."""
+    if not isinstance(arguments, dict):
+        return None
+    raw_path = arguments.get("path")
+    return raw_path if isinstance(raw_path, str) else None
 
 
 def _truncate_observation(text: str, max_chars: int) -> tuple[str, int]:
@@ -78,33 +88,71 @@ class Agent:
         self._ran = True
         self._history.append(Message(role="user", content=task_text))
         schemas = self._registry.schemas()
+        registered_names = {schema.name for schema in schemas}
 
         for _ in range(self._max_iterations):
-            response = self._llm.send(self._history, schemas, self._system_prompt)
+            try:
+                response = self._llm.send(self._history, schemas, self._system_prompt)
+            except (LLMError, SandboxError) as exc:
+                logger.error("error=%s", type(exc).__name__)
+                raise
             self._turns += 1
             self._record_tokens(response.prompt_tokens, response.completion_tokens)
 
             if not response.tool_requests:
+                logger.info("step=%d requested_tools=-", self._turns)
                 self._history.append(Message(role="assistant", content=response.text))
                 return response.text
 
+            requested = ",".join(
+                safe_log_text(req.name) if req.name in registered_names else "unknown"
+                for req in response.tool_requests
+            )
+            logger.info("step=%d requested_tools=%s", self._turns, requested)
+
             tool_messages: list[Message] = []
             for req in response.tool_requests:
+                tool_label = safe_log_text(req.name) if req.name in registered_names else "unknown"
+                raw_path = _extract_path(req.arguments)
+                started = time.monotonic()
+                error_type: str | None = None
                 try:
                     result = self._registry.execute(req.name, req.arguments)
                 except ToolError as exc:
-                    logger.warning(
-                        "Tool error for %s: %s",
-                        safe_log_text(req.name),
-                        safe_log_text(str(exc)),
-                    )
+                    error_type = type(exc).__name__
                     result = f"Error: {exc}"
+                except (LLMError, SandboxError) as exc:
+                    logger.error("error=%s", type(exc).__name__)
+                    raise
+                duration_ms = int((time.monotonic() - started) * 1000)
+
                 result, dropped = _truncate_observation(result, self._max_observation_chars)
                 if dropped > 0:
                     logger.warning(
                         "Truncated observation for %s: dropped %d characters.",
-                        safe_log_text(req.name),
+                        tool_label,
                         dropped,
+                    )
+
+                if error_type is None:
+                    logged_path = "-" if raw_path is None else safe_log_text(raw_path)
+                    logger.info(
+                        "tool_call name=%s path=%s duration_ms=%d ok=true result_chars=%d",
+                        tool_label,
+                        logged_path,
+                        duration_ms,
+                        len(result),
+                    )
+                else:
+                    logged_path = "-" if raw_path is None else "<refused>"
+                    logger.warning(
+                        "tool_call name=%s path=%s duration_ms=%d "
+                        "ok=false error=%s result_chars=%d",
+                        tool_label,
+                        logged_path,
+                        duration_ms,
+                        error_type,
+                        len(result),
                     )
                 tool_messages.append(Message(role="tool", content=result, tool_call_id=req.id))
 
