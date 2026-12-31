@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent.errors import TaskError
+from coding_agent.errors import TaskError, ToolExecutionError
 from coding_agent.workspace import create_workspace
 from tests.conftest import _snapshot_tree
 
@@ -106,6 +106,8 @@ def test_duplicate_run_id_raises_and_leaves_existing_unchanged(
         ("solution/app.py ", "dot or a space"),
         ("solution./app.py", "dot or a space"),
         ("solution", "not a regular file"),
+        ("solution/aux.py", "reserved name"),
+        ("solution/a\x85b.py", "control character"),
     ],
 )
 def test_bad_listed_path_raises_before_creating_anything(
@@ -272,3 +274,297 @@ def test_paths_with_spaces_work(sample_task_dir: Path, tmp_path: Path) -> None:
         run_id="space-run",
     )
     assert (ws.root / "solution" / "my solver.py").read_text(encoding="utf-8") == "x = 1\n"
+
+
+@pytest.mark.parametrize(
+    "bad_path",
+    [
+        "",
+        "   ",
+        "solution/a\x00b.py",
+        "solution/a\nb.py",
+        "solution/a\x7fb.py",
+        "/task.md",
+        "C:/task.md",
+        "C:task.md",
+        "solution/app.py:stream",
+        "//server/share/file.py",
+        "solution\\app.py",
+        ".",
+        "./task.md",
+        "solution/./app.py",
+        "..",
+        "../outside.txt",
+        "solution/../task.md",
+        "CON",
+        "CON.txt",
+        "CONIN$",
+        "CONOUT$",
+        "PRN",
+        "AUX",
+        "NUL",
+        "COM0",
+        "COM9.py",
+        "LPT0",
+        "LPT9.txt",
+        "COM\u00b9.py",
+        "LPT\u00b2",
+        "COM\u00b3",
+        "solution/app.py.",
+        "solution/app.py ",
+        "solution/a\x85b.py",
+        "con",
+        "solution/aux.py",
+        "CON .txt",
+        "solution/NUL/x.py",
+        "solution./app.py",
+    ],
+)
+def test_guard_refuses_unsafe_paths(sample_task_dir: Path, tmp_path: Path, bad_path: str) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="guard-1")
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$"):
+        ws.read_text(bad_path, max_chars=1000)
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$"):
+        ws.write_text(bad_path, "x", max_chars=1000)
+
+
+def test_traversal_read_refused_without_leaking_host_path(
+    sample_task_dir: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret", encoding="utf-8")
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="trav-1")
+
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$") as exc_info:
+        ws.read_text("../outside.txt", max_chars=100)
+
+    assert str(tmp_path) not in str(exc_info.value)
+    assert outside.read_text(encoding="utf-8") == "secret"
+
+
+def test_junction_inside_workspace_refused(sample_task_dir: Path, tmp_path: Path) -> None:
+    # The link stays inside the root and leads to a known path: only the link check can refuse.
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="link-1")
+    (ws.root / "solution").rename(ws.root / "real")
+    _make_dir_link(ws.root / "solution", ws.root / "real")
+    original = (ws.root / "real" / "app.py").read_bytes()
+
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$"):
+        ws.read_text("solution/app.py", max_chars=100)
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$"):
+        ws.write_text("solution/app.py", "changed", max_chars=100)
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$"):
+        ws.list_files()
+    assert (ws.root / "real" / "app.py").read_bytes() == original
+
+
+def test_file_symlink_inside_workspace_refused(sample_task_dir: Path, tmp_path: Path) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="link-2")
+    app = ws.root / "solution" / "app.py"
+    app.unlink()
+    _make_symlink_or_skip(app, ws.root / "task.md")
+
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$"):
+        ws.read_text("solution/app.py", max_chars=100)
+
+
+def test_dangling_junction_refused(sample_task_dir: Path, tmp_path: Path) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="link-3")
+    (ws.root / "solution").rename(ws.root / "gone")
+    _make_dir_link(ws.root / "solution", ws.root / "gone")
+    (ws.root / "gone" / "app.py").unlink()
+    (ws.root / "gone").rmdir()
+
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$"):
+        ws.read_text("solution/app.py", max_chars=100)
+
+
+def test_containment_refuses_escape_without_link_check(
+    sample_task_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="link-4")
+    outside = tmp_path / "outside_dir"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("secret", encoding="utf-8")
+    _make_dir_link(ws.root / "out", outside)
+    monkeypatch.setattr("coding_agent.workspace._is_link_stat", lambda path: False)
+
+    with pytest.raises(ToolExecutionError, match="^path is not allowed$"):
+        ws.read_text("out/secret.txt", max_chars=100)
+
+
+def test_logged_paths_are_escaped_and_capped(
+    sample_task_dir: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="log-1")
+    for path in ("solution/x\u2028y\u202e.py", "solution/" + "a/" * 150 + "tail.py"):
+        with pytest.raises(ToolExecutionError):
+            ws.read_text(path, max_chars=100)
+        with pytest.raises(ToolExecutionError):
+            ws.write_text(path, "x", max_chars=100)
+
+    assert caplog.messages
+    assert not any("\u2028" in m or "\u202e" in m or "tail.py" in m for m in caplog.messages)
+
+
+@pytest.mark.parametrize(
+    ("method", "operation", "message"),
+    [
+        ("open", "read", "could not read file"),
+        ("open", "write", "could not write file"),
+        ("stat", "list", "could not list files"),
+    ],
+)
+def test_os_errors_become_fixed_messages(
+    sample_task_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    operation: str,
+    message: str,
+) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="os-1")
+    original = getattr(Path, method)
+
+    def fail(self: Path, *args: object, **kwargs: object) -> object:
+        # Python 3.12 routes lstat through stat(follow_symlinks=False): leave that alone.
+        if self.name == "app.py" and kwargs.get("follow_symlinks", True):
+            raise PermissionError(f"Denied at {tmp_path}")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, fail)
+    operations: dict[str, Callable[[], object]] = {
+        "read": lambda: ws.read_text("solution/app.py", max_chars=100),
+        "write": lambda: ws.write_text("solution/app.py", "x", max_chars=100),
+        "list": ws.list_files,
+    }
+
+    with pytest.raises(ToolExecutionError) as exc_info:
+        operations[operation]()
+
+    assert str(exc_info.value) == message
+    assert isinstance(exc_info.value.__cause__, PermissionError)
+
+
+def test_list_files_fails_when_a_known_file_was_deleted(
+    sample_task_dir: Path, tmp_path: Path
+) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="lst-2")
+    (ws.root / "solution" / "app.py").unlink()
+
+    with pytest.raises(ToolExecutionError, match="^could not list files$"):
+        ws.list_files()
+
+
+def test_case_changed_and_unknown_safe_paths(sample_task_dir: Path, tmp_path: Path) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="case-1")
+    for path in ("solution/APP.py", "solution/missing.py"):
+        with pytest.raises(ToolExecutionError, match="^file not found$"):
+            ws.read_text(path, max_chars=100)
+        with pytest.raises(
+            ToolExecutionError, match="^only existing solution files can be written$"
+        ):
+            ws.write_text(path, "x = 1\n", max_chars=100)
+
+
+@pytest.mark.parametrize("target", ["tests/test_app.py", "task.md", "task.json", "solution/new.py"])
+def test_write_refused_for_disallowed_targets(
+    sample_task_dir: Path, tmp_path: Path, target: str
+) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="wr-1")
+    before = _snapshot_tree(ws.root)
+
+    with pytest.raises(ToolExecutionError, match="^only existing solution files can be written$"):
+        ws.write_text(target, "changed", max_chars=100)
+
+    assert _snapshot_tree(ws.root) == before
+
+
+def test_write_refused_for_oversized_and_lone_surrogate(
+    sample_task_dir: Path, tmp_path: Path
+) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="wr-2")
+    target = ws.root / "solution" / "app.py"
+    original = target.read_bytes()
+
+    with pytest.raises(ToolExecutionError, match="^content is too large$"):
+        ws.write_text("solution/app.py", "abcdef", max_chars=5)
+    assert target.read_bytes() == original
+
+    with pytest.raises(ToolExecutionError, match="UTF-8"):
+        ws.write_text("solution/app.py", "\ud800", max_chars=10)
+    assert target.read_bytes() == original
+
+
+def test_read_missing_non_utf8_and_nul_files(sample_task_dir: Path, tmp_path: Path) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="rd-1")
+    app = ws.root / "solution" / "app.py"
+
+    # task.json is refused with file not found
+    with pytest.raises(ToolExecutionError, match="^file not found$"):
+        ws.read_text("task.json", max_chars=100)
+
+    # Non-UTF-8 bytes
+    app.write_bytes(b"\xff\xfe")
+    with pytest.raises(ToolExecutionError, match="^not a text file$"):
+        ws.read_text("solution/app.py", max_chars=100)
+
+    # NUL byte
+    app.write_bytes(b"abc\x00def")
+    with pytest.raises(ToolExecutionError, match="^not a text file$"):
+        ws.read_text("solution/app.py", max_chars=100)
+
+    # Manually deleted file
+    app.unlink()
+    with pytest.raises(ToolExecutionError, match="^file not found$"):
+        ws.read_text("solution/app.py", max_chars=100)
+
+
+def test_write_to_deleted_solution_file_raises_and_does_not_recreate(
+    sample_task_dir: Path, tmp_path: Path
+) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="del-1")
+    app = ws.root / "solution" / "app.py"
+    app.unlink()
+
+    with pytest.raises(ToolExecutionError, match="^file not found$"):
+        ws.write_text("solution/app.py", "new", max_chars=100)
+    assert not app.exists()
+
+
+def test_list_files_order_sizes_and_omits_task_json(sample_task_dir: Path, tmp_path: Path) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="lst-1")
+    listed = ws.list_files()
+
+    assert [p for p, _ in listed] == [
+        "solution/app.py",
+        "task.md",
+        "tests/test_app.py",
+    ]
+    for rel, size in listed:
+        assert "\\" not in rel
+        assert size == (ws.root / rel).stat().st_size
+
+
+def test_read_truncation_at_and_over_limit(sample_task_dir: Path, tmp_path: Path) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="tr-1")
+    app = ws.root / "solution" / "app.py"
+    app.write_bytes(b"0123456789" * 5)  # 50 chars
+
+    exact = ws.read_text("solution/app.py", max_chars=50)
+    assert exact == "0123456789" * 5
+
+    cut = ws.read_text("solution/app.py", max_chars=30)
+    assert len(cut) <= 30
+    assert cut.endswith("truncated)")
+
+    tiny = ws.read_text("solution/app.py", max_chars=5)
+    assert len(tiny) <= 5
+
+
+def test_round_trip_newlines_and_empty_write(sample_task_dir: Path, tmp_path: Path) -> None:
+    ws = create_workspace(sample_task_dir, _listed_files(), tmp_path / "ws", run_id="nl-1")
+    for text in ("a\nb\nc\n", "a\r\nb\r\nc\r\n", ""):
+        written = ws.write_text("solution/app.py", text, max_chars=100)
+        assert written == len(text)
+        assert ws.read_text("solution/app.py", max_chars=100) == text
