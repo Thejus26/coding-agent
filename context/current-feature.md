@@ -1,16 +1,72 @@
-# Current Feature
+# Current Feature: task-loader
 
 ## Status
 
-Not Started
+In Progress
 
 ## Goals
 
-<!-- Paste or load a feature spec here with /feature load -->
+Source: `context/specs/04-task-loader.md` (roadmap 2.1.1 to 2.1.4). Branch: `feature/task-loader`. Estimate: 5.5 h.
+
+Build `task.py`, which reads a task folder into a `Task` and refuses anything incomplete or unsafe before the model is called.
+
+### Deliverables
+
+- `src/coding_agent/task.py`: `Task` and `load_task`.
+- `tests/test_task.py`.
+
+### Key signatures
+
+```python
+@dataclass(frozen=True)
+class Task:
+    name: str                        # folder name
+    root: Path                       # task folder path
+    description: str                 # text of task.md
+    expected_tests: int              # positive integer from task.json
+    solution_files: tuple[str, ...]  # "solution/<name>.py", sorted
+    test_files: tuple[str, ...]      # "tests/test_<name>.py", sorted
+
+def load_task(path: Path, *, max_file_chars: int) -> Task: ...
+```
+
+Existing: `errors.TaskError(CodingAgentError)`, `config.MAX_FILE_CHARS = 8000`, fixture `sample_task_dir` in `tests/conftest.py` (path has a space; `expected_tests` 2; extra `name` key in `task.json`).
+
+### Behaviour
+
+- [ ] Loads `task.md`, `task.json`, `solution/*.py`, `tests/test_*.py`, no subfolders. Never imports or runs them.
+- [ ] File names are relative, `/`-separated and sorted.
+- [ ] `TaskError` when the folder (or the path is a file), `task.md`, `task.json`, `solution/` or `tests/` is missing, or there is no `*.py` / `test_*.py` file.
+- [ ] `TaskError` when `task.json` is not a JSON object or `expected_tests` is not a positive integer (`true` is rejected). Other keys ignored.
+- [ ] `TaskError` when a task file is over `max_file_chars` characters, not UTF-8, or contains NUL. Reads no more than the limit needs.
+- [ ] A UTF-8 byte order mark is accepted and removed.
+- [ ] `TaskError` when the task folder or anything inside it is a symlink or junction (junctions via the reparse-point file attribute; Python 3.10 has no `Path.is_junction`).
+- [ ] `TaskError` for a starter file named like a test tool (`pytest.py`, `conftest.py`, `_pytest.py`).
+- [ ] Stray files such as `__pycache__`, and `conftest.py` / `__init__.py` in `tests/`, are ignored and not listed.
+
+### Errors
+
+`TaskError` only. It goes to the user (the run is refused); the model is never called. Messages are fixed wording plus a task-relative path. An `OSError` becomes `TaskError` without its text. No absolute host path or file contents in any message.
+
+### Test scenarios (`tests/test_task.py`)
+
+- [ ] The sample task loads with the right description, file lists and `expected_tests`.
+- [ ] Each missing part; path is a file; empty `solution/` and `tests/`.
+- [ ] Bad JSON, non-object JSON, and `expected_tests` of `0`, `-1`, `"3"`, `2.5`, `true`.
+- [ ] Oversized, binary and NUL content (the oversized `task.md` message names `task.md` only); BOM accepted.
+- [ ] A link (junction on Windows); a shadowing file name; ignored stray files.
+- [ ] No absolute path in any message.
 
 ## Notes
 
-<!-- Design constraints, module boundaries, API behavior, or tool-schema requirements -->
+- `task.py` imports only the standard library, `models` and `errors`. The limit is passed in as `max_file_chars` because `config.py` may not be imported (contradiction flagged in the spec).
+- Assumption: task files use the same limit as model writes.
+- `Task` lives in `task.py`, not `models.py`.
+- Out of scope: copying the task (spec 05), guarding model paths (spec 06), running task code (Sprint 3), choosing the final 10 tasks.
+- A wrong but positive `expected_tests` is not detectable here (spec 08 / roadmap 3.6).
+- Gates: pytest, ruff check, ruff format check, `mypy src` (strict), all through `.venv`.
+- Milestones: M1 load a valid task, M2 missing and invalid parts, M3 size, text and link refusals, M4 tests.
+- No graphify graph exists yet.
 
 ## History
 
