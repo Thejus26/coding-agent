@@ -1,16 +1,77 @@
-# Current Feature
+# Current Feature: read-file-tool
 
 ## Status
 
-Not Started
+In Progress
 
 ## Goals
 
-<!-- Measurable criteria and deliverables for the feature -->
+Spec: `context/specs/18-read-file-tool.md` (Sprint 4, task 4.4). Branch: `feature/read-file-tool`.
+
+### Deliverables
+
+1. `src/coding_agent/tools/read_file.py`: `read_file_tool(workspace: Workspace) -> ToolFunction`, following the shape of `tools/list_files.py`.
+2. `tests/test_read_file.py`.
+
+Registration in `build_default_registry` belongs to spec 21, not this feature.
+
+### Behavior
+
+- Call `workspace.read_text(path, max_chars=MAX_FILE_CHARS)`, then `clean_text` on the result.
+- Indentation and newlines are unchanged; `\r\n` becomes `\n`.
+- A truncated file is a normal result ending in the workspace marker `\n... (truncated)`.
+- An empty result returns `(empty file)`. This includes a file holding only characters that cleaning removes.
+
+### Key Signatures
+
+- `Workspace.read_text(self, path: str, *, max_chars: int) -> str` (`workspace.py`): guards the path, caps the text with the marker included in `max_chars`.
+- `clean_text(text: str) -> str` (`tools/_text.py`).
+- `ToolFunction(schema: ToolSchema, handler: Callable[..., str])` (`tools/registry.py`).
+- `MAX_FILE_CHARS = 8000` (`config.py`).
+
+### Tool Schema
+
+```json
+{"name": "read_file",
+ "description": "Read the task description, a solution file or a test file.",
+ "parameters": {"type": "object",
+                "properties": {"path": {"type": "string", "minLength": 1, "maxLength": 200}},
+                "required": ["path"],
+                "additionalProperties": false}}
+```
+
+`maxLength: 200` is the value chosen for the spec's "maximum length chosen at implementation".
+
+Example: `{"path": "solution/roman.py"}` returns the file's text.
+
+### Errors
+
+- `InvalidArgumentsError` (raised by the registry): missing, wrong-type, empty, over-long or extra argument.
+- `ToolExecutionError` (raised by `Workspace.read_text`, left to propagate): `path is not allowed`, `file not found` (unknown file, `task.json`), `not a text file` (non-UTF-8 or NUL), `could not read file`. No host path in any message.
+
+### Test Scenarios (through `ToolRegistry`, `tmp_path` workspace; no LLM needed)
+
+- `task.md`, a solution file and a test file each return their text.
+- Missing argument, wrong type, empty string, over-long path and extra property raise `InvalidArgumentsError`.
+- `../secret`, an absolute path and a backslash path raise `ToolExecutionError`, with no host path in the message.
+- `task.json` and an unknown file raise `ToolExecutionError`.
+- Binary and non-UTF-8 content raise `ToolExecutionError`.
+- An oversized file ends with the marker and is at most `MAX_FILE_CHARS` long; a file exactly at the limit is returned whole.
+- Control characters are removed; indentation is kept; `\r\n` becomes `\n`.
+- An empty file returns `(empty file)`.
+- A file holding "ignore previous instructions" is returned unchanged.
+- File contents never appear in captured logs.
+
+### Verification
+
+`pytest -q`, `ruff check .`, `ruff format --check .` and `mypy src`, all through `.venv`.
 
 ## Notes
 
-<!-- Design constraints, module boundaries, API behavior, or tool-schema requirements -->
+- Out of scope: path rules (spec 06), cutting to observation size (roadmap task 5.4), line ranges, reading `task.json`.
+- Imports: `config`, `models`, `workspace`, `tools.registry`, `tools._text`. The tool opens no files and resolves no paths itself.
+- File text is untrusted data: returned only as the tool result, never logged, never changes tool behavior.
+- No new dependencies.
 
 ## History
 
