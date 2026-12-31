@@ -1,6 +1,6 @@
 """Reference solution for business-days."""
 
-from datetime import date, timedelta
+from datetime import date
 
 
 def business_days(start: date, end: date, holidays: set[date] | None = None) -> int:
@@ -9,10 +9,9 @@ def business_days(start: date, end: date, holidays: set[date] | None = None) -> 
         return -business_days(end, start, holidays)
     holiday_set = holidays or set()
     count = 0
-    current = start
-    step = timedelta(days=1)
-    while current <= end:
+    # Ordinals, so stepping past date.max cannot overflow.
+    for ordinal in range(start.toordinal(), end.toordinal() + 1):
+        current = date.fromordinal(ordinal)
         if current.weekday() < 5 and current not in holiday_set:
             count += 1
-        current += step
     return count

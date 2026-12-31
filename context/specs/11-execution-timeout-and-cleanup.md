@@ -85,6 +85,7 @@ The captured result of one process: exit code, output text, timed-out flag. New 
 | Time limit, header seen | A result with `timed_out` |
 | Time limit, no header | `SandboxError` |
 | Nonzero exit, no header | `SandboxError` |
+| Client exited, container still running (or `docker kill` gave no answer) | `SandboxError` |
 | Exit 0, no header | A result for spec 12, which counts nothing as passed |
 
 `SandboxError` messages (inferred): `Docker is not available`, `the sandbox image is missing`, `the sandbox could not run`, `the sandbox could not be cleaned up`.

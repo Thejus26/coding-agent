@@ -144,9 +144,8 @@ class Workspace:
         )
         # Step 5: exact character-for-character match with known files + policy.
         if path not in self.files or not readable:
-            _logger.warning(
-                "Refused read of unknown or policy-blocked path: %r", path[:_MAX_LOGGED_PATH_CHARS]
-            )
+            # No path here: it is unmatched model text and could hold a secret or host path.
+            _logger.warning("Refused read of unknown or policy-blocked path.")
             raise ToolExecutionError("file not found")
 
         try:
@@ -167,6 +166,7 @@ class Workspace:
             raise ToolExecutionError("not a text file")
 
         if len(content) > max_chars:
+            _logger.warning("Truncated file read to %d characters.", max_chars)
             if max_chars <= len(_TRUNCATION_MARKER):
                 return _TRUNCATION_MARKER[:max_chars]
             return content[: max_chars - len(_TRUNCATION_MARKER)] + _TRUNCATION_MARKER
@@ -177,7 +177,7 @@ class Workspace:
         target = self._guard_path(path)
         # Step 5: exact match with known files + solution/ only.
         if path not in self.files or not path.startswith(_SOLUTION_PREFIX):
-            _logger.warning("Refused write to disallowed path: %r", path[:_MAX_LOGGED_PATH_CHARS])
+            _logger.warning("Refused write to disallowed path.")
             raise ToolExecutionError("only existing solution files can be written")
 
         if len(content) > max_chars:

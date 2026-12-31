@@ -86,6 +86,7 @@ def safe_log_text(text: str) -> str: ...
 - **A lone surrogate**: removed.
 - **A code file that holds a real control character in a string**: the model sees it without that character, and rewriting the file would drop it. Practice tasks have none.
 - **The marker text already present in the input**: kept; it is only data.
+- **Invisible characters outside `Cc`, `Cf`, `Cs` and `Co`** (for example variation selectors such as U+E0100, or the Hangul filler U+3164): kept by both `clean_text` and `safe_log_text`, so they can carry hidden text. Accepted limit for practice tasks; "invisible characters" in this spec means the four listed categories.
 
 ## 10. Open Questions and Assumptions
 

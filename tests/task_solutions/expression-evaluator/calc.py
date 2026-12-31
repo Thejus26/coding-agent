@@ -43,14 +43,12 @@ class _Parser:
         return value
 
     def _unary(self) -> float:
-        tok = self._peek()
-        if tok == "+":
-            self._consume()
-            return self._unary()
-        if tok == "-":
-            self._consume()
-            return -self._unary()
-        return self._primary()
+        # A loop, not recursion: task.md puts no limit on chained signs.
+        sign = 1
+        while self._peek() in {"+", "-"}:
+            if self._consume() == "-":
+                sign = -sign
+        return sign * self._primary()
 
     def _primary(self) -> float:
         tok = self._peek()

@@ -33,11 +33,11 @@ Relation to the roadmap: second task of Sprint 3, after specs 09 and 03. Spec 11
 4. The list includes `--rm`, `--name`, `--network none`, `--read-only`, a size-limited `--tmpfs /tmp` (size chosen at implementation), `--user` with the non-root ID, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--memory`, `--cpus` and `--pids-limit`.
 5. It includes `--pull never` and `--memory-swap` equal to the memory limit (inferred).
 6. It mounts only `<workspace>/solution` at `/work/solution` and `<workspace>/tests` at `/work/tests`, both `readonly`, using `--mount type=bind`.
-7. It sets the working directory to `/work` and passes only these variables: `PYTHONPATH=/work/solution`, `PYTHONDONTWRITEBYTECODE=1`, `PYTHONUNBUFFERED=1` (inferred). No host variable is passed.
+7. It sets the working directory to `/work` and passes only these variables: `PYTHONPATH=/work/solution`, `PYTHONDONTWRITEBYTECODE=1`, `PYTHONUNBUFFERED=1` (inferred). No host variable is passed. It also sets `HTTP_PROXY`, `HTTPS_PROXY`, `FTP_PROXY`, `NO_PROXY` and `ALL_PROXY`, in upper and lower case, to empty values, because the Docker CLI otherwise copies the proxy settings in its config file into the container.
 8. The command is `python -m pytest -p no:cacheprovider --color=no tests` (inferred). It does not use `-q`, so the session header is printed (spec 12 relies on it).
 9. The container name is `coding-agent-` plus a random hex suffix, new for every run.
 10. No list contains `--privileged`, the Docker socket or `--env-file`.
-11. A mount source that is missing, is not a directory or contains a comma raises `SandboxError` before any process starts.
+11. A mount source that is missing or unreadable, is a link or junction, is not a directory or contains a comma raises `SandboxError` before any process starts.
 12. `tests/test_sandbox.py` compares the whole list with an expected list, checks two runs get different names, a path with spaces stays one argument, a comma path and a missing folder are refused, and a canary host variable appears nowhere in the list.
 
 ## 4. Non-Functional Requirements
@@ -93,6 +93,7 @@ docker run --rm --pull never --name coding-agent-<hex>
   --mount type=bind,source=<ws>/tests,target=/work/tests,readonly
   --workdir /work --env PYTHONPATH=/work/solution
   --env PYTHONDONTWRITEBYTECODE=1 --env PYTHONUNBUFFERED=1
+  --env HTTP_PROXY= --env http_proxy= ... (same for HTTPS, FTP, NO and ALL)
   coding-agent-sandbox
   python -m pytest -p no:cacheprovider --color=no tests
 ```
