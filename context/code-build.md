@@ -76,7 +76,7 @@ Offline tests need no key, no Docker and no data folder: they build their own in
 | **Format check** | `.\.venv\Scripts\python.exe -m ruff format --check .` |
 | **Type check** | `.\.venv\Scripts\python.exe -m mypy src` |
 | **Build the sandbox image** | `docker build -t coding-agent-sandbox docker/` |
-| **Solve one task** | `.\.venv\Scripts\python.exe -m coding_agent tasks\<name>` (`--mode loop` default or `--mode one-shot`; `-v` INFO, `-vv` DEBUG) |
+| **Solve one task** | `.\.venv\Scripts\python.exe -m coding_agent tasks\<name>` (`--mode loop` default or `--mode one-shot`; `-v` INFO, `-vv` DEBUG; `--results PATH` default `data/results/runs.jsonl`) |
 | **Run the whole task set** | `.\.venv\Scripts\python.exe scripts\run_all.py` (both modes, 3 runs each) |
 | **Sandbox isolation tests** (opt-in, needs Docker) | `.\.venv\Scripts\python.exe -m pytest -q -m docker` |
 | **Live smoke test** (opt-in) | `.\.venv\Scripts\python.exe -m pytest -q -m live` |
