@@ -504,7 +504,7 @@ Ordering rules: foundation before anything that imports it; the path guard and s
 6. **Limits?** **Resolved:** 5 test runs and 15 model turns per task, 60 s per test run.
 7. **How is success judged?** **Resolved:** one-shot against the fix loop, 3 live runs each.
 8. **How is it run?** **Resolved:** one task per run; a script runs the set.
-9. **Which 10 tasks exactly?** Not decided. 14 candidates are drafted in task 2.5 and the 10 are chosen in subtask 7.4.3 with your approval.
+9. **Which 10 tasks exactly?** **Resolved (2027-01-01):** the 10 in `docs/task-selection.md`, chosen from trial results.
 10. **Do Gemini's free-tier limits allow about 60 runs (up to 900 requests)?** Not known. You chose the free tier with resumable runs. Limits are checked in subtask 5.1.1.
 11. **Which sandbox image and limits?** **Image resolved:** `python:3.10-slim`. The 512 MB, 1 CPU and 128 process limits stay provisional until subtask 3.5.5.
 12. **Reuse the earlier loop or rebuild it?** **Resolved:** copy from project 05 and adapt.

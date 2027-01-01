@@ -29,12 +29,8 @@ from coding_agent.task import load_task
 
 MEASURED_TASKS: tuple[str, ...] = (
     "roman-numerals",
-    "run-length-encoding",
-    "balanced-brackets",
-    "word-frequency",
     "merge-intervals",
     "lru-cache",
-    "matrix-spiral",
     "semver-compare",
     "csv-line-parser",
     "bank-ledger",

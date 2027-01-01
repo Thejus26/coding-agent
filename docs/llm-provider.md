@@ -67,9 +67,10 @@ the query covers a different API (Interactions).
 - With parallel calls only the first call carries one. All results follow all calls; interleaving
   call, result, call, result is also a 400.
 - Earlier turns are not validated. The client still replays every signature it received.
-- The field path `tool_calls[].extra_content.google.thought_signature` is **unverified**: the page's
-  OpenAI-compatibility section shows only native-API JSON. Project 04 recorded this field on
-  2026-12-22 and its live run had a tool-result request accepted.
+- The field path `tool_calls[].extra_content.google.thought_signature` is confirmed by a live call,
+  not by the docs (the page's OpenAI-compatibility section shows only native-API JSON). On
+  2027-01-01 `tests/test_live_llm.py` received a signature there from `gemini-3.5-flash-lite`, and
+  the tool-result request that sent it back was accepted.
 - A signature that cannot be UTF-8 encoded is dropped, not altered.
 
 ## Model

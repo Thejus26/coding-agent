@@ -73,6 +73,6 @@ For example: `python -m coding_agent tasks/roman-numerals`. The agent reads the 
 - **Resolved (2026-12-31):** Limits? 5 test runs and 15 model turns per task, 60 s per test run.
 - **Resolved (2026-12-31):** How is success judged? One-shot against the fix loop, 3 live runs each.
 - **Resolved (2026-12-31):** How is it run? One task per run; a script runs the set.
-- **Open:** Which 10 tasks exactly? Too-easy tasks pass first time and exercise no self-correction; too-hard ones fail in both modes. Settle by trial runs.
+- **Resolved (2027-01-01):** Which 10 tasks? `roman-numerals`, `merge-intervals`, `lru-cache`, `semver-compare`, `csv-line-parser`, `bank-ledger`, `expression-evaluator`, `text-justify`, `business-days`, `toposort-with-cycles`. Chosen from trial results, so the set is not an unbiased sample; see `docs/task-selection.md`.
 - **Open:** Do Gemini's free-tier rate limits allow the full experiment (about 60 runs)? Options: spread runs over days, fewer tasks or repeats, or a paid tier.
 - **Decided:** Sandbox image is `python:3.10-slim` (pinned to a patch version in `docker/Dockerfile`). Resource limits are memory `512m`, CPU `1`, and PIDs `128` (spec 13 isolation tests show they stop hostile probes; whether every task fits is checked in spec 14).
