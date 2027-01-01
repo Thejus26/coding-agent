@@ -28,6 +28,8 @@ _POLL_INTERVAL_SECONDS = 0.05
 _CHECK_TIMEOUT_SECONDS = 10.0
 _CLEANUP_TIMEOUT_SECONDS = 10.0
 _READ_CHUNK_BYTES = 4096
+# The in-container limit fires this long after the host one, so the host stays primary.
+_CONTAINER_TIMEOUT_MARGIN_SECONDS = 10
 _READ_JOIN_TIMEOUT_SECONDS = 2.0
 # `--rm` removes a container asynchronously, so one check can be too early.
 _REMOVAL_ATTEMPTS = 5
@@ -71,12 +73,17 @@ class _BoundedOutputBuffer:
         self._head = bytearray()
         self._tail = bytearray()
         self._truncated = False
+        self.read_failed = False
         self._lock = threading.Lock()
 
     @property
     def truncated(self) -> bool:
         """Whether any output was dropped."""
         return self._truncated
+
+    def mark_read_failed(self) -> None:
+        """Record that the output stream broke, so the captured text is incomplete."""
+        self.read_failed = True
 
     def append(self, chunk: bytes) -> None:
         """Append bytes while keeping total retained size within ``limit_bytes``."""
@@ -272,11 +279,16 @@ class DockerSandbox:
                     kill = _run_quiet(["docker", "kill", container_name])
                     outlived_client = kill is None or kill.returncode == 0
                     removed, interrupt = _ensure_removed(container_name, proc)
-        except BaseException:
+        except BaseException as exc:
             _, again = _ensure_removed(container_name, proc)
             _join_reader(reader)
             if again is not None:
                 raise again from None
+            if isinstance(exc, Exception):
+                # Anything else would reach the model as an ordinary tool error and the
+                # run would carry on, possibly beside a container that is still there.
+                logger.warning("Sandbox run broke: error=%s", type(exc).__name__)
+                raise _failure("the sandbox could not run", container_name) from None
             raise
 
         # Raised here, outside the handler, so a finished cleanup is not repeated.
@@ -297,6 +309,11 @@ class DockerSandbox:
             )
         if outlived_client:
             raise _failure("the sandbox could not run", container_name, exit_code, timed_out)
+        if buffer.read_failed:
+            # A lost summary line would grade a correct solution as failed.
+            raise _failure(
+                "the sandbox output could not be read", container_name, exit_code, timed_out
+            )
         return _ProcessResult(exit_code=exit_code, output=buffer.decode(), timed_out=timed_out)
 
     def _wait(self, proc: subprocess.Popen[bytes]) -> bool:
@@ -328,6 +345,10 @@ class DockerSandbox:
             "never",
             "--name",
             container_name,
+            # The client still receives attached output; the daemon stores none of it,
+            # so a flood of output cannot fill the Docker disk.
+            "--log-driver",
+            "none",
             "--network",
             "none",
             "--read-only",
@@ -361,6 +382,10 @@ class DockerSandbox:
             "PYTHONUNBUFFERED=1",
             *proxy_overrides,
             self.image,
+            # Ends the run even if this process dies and never kills the container.
+            "timeout",
+            "--signal=KILL",
+            str(self.timeout_seconds + _CONTAINER_TIMEOUT_MARGIN_SECONDS),
             "python",
             "-m",
             "pytest",
@@ -384,8 +409,10 @@ def _drain_stdout(proc: subprocess.Popen[bytes], buffer: _BoundedOutputBuffer) -
             if not chunk:
                 break
             buffer.append(chunk)
-    except OSError:
-        pass
+    except OSError as exc:
+        # Type name only: the message of an OSError can hold a host path.
+        logger.warning("Sandbox output read failed: error=%s", type(exc).__name__)
+        buffer.mark_read_failed()
     finally:
         try:
             stream.close()

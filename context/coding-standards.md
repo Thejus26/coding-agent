@@ -111,8 +111,10 @@ Every test run is a new container, removed afterwards:
 - only the workspace's `solution/` and `tests/` mounted, both read-only
 - non-root user, `--cap-drop ALL`, `--security-opt no-new-privileges`
 - `--memory 512m`, `--cpus 1`, `--pids-limit 128`
+- `--log-driver none`, so the daemon stores no container output
 - no `--privileged`, no Docker socket, no host environment variables
 - a unique name; on `TEST_TIMEOUT_SECONDS` (default `60`) the container is killed by that name, not just the `docker` client process
+- inside the container, `timeout --signal=KILL` ends the run 10 s after that limit, in case the program itself has died
 
 ### 4.5 Grading
 - After the agent stops (final answer, or a limit reached), the program runs the tests once more. This run does not count toward `MAX_TEST_RUNS`.

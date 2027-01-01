@@ -36,6 +36,7 @@ The flags in `context/coding-standards.md` section 4.4, plus `--pull never` and 
 | `--pull never` | Never pulls, even if the image is missing. | Reference `#pull`; local run: missing image fails |
 | `--name <unique>` | Lets the runner kill and remove this container. | Reference `#name` |
 | `--rm` | Removes the container when it exits. | Reference `#rm` |
+| `--log-driver none` | The daemon stores no container output; the attached client still receives it. | Local run: `tests/test_docker_sandbox.py` |
 
 **Proxy variables.** The Docker CLI copies the `proxies` entry of its config file into new containers, including any password in the URL. `--env NAME=` for `HTTP_PROXY`, `HTTPS_PROXY`, `FTP_PROXY`, `NO_PROXY` and `ALL_PROXY`, in upper and lower case, overrides it with an empty value. (Local run on 2026-12-31 with a throwaway config: the values appeared without the overrides and were empty with them; https://docs.docker.com/engine/cli/proxy/)
 
@@ -81,6 +82,8 @@ pytest's own codes (https://docs.pytest.org/en/stable/reference/exit-codes.html)
 - On timeout: `docker kill <name>` (sends `SIGKILL`; the container exits `137`), then `docker rm -f <name>` in case `--rm` did not remove it. (Sources: https://docs.docker.com/reference/cli/docker/container/kill/, https://docs.docker.com/reference/cli/docker/container/rm/; local run)
 - If the container is already gone, `docker kill` exits `1` with `No such container`, which is expected and not a sandbox failure. `docker rm -f` exits `0`. (Local run)
 - Only stop or remove containers this project started, by exact name. Never prune. (Source: `context/ai-interaction.md`)
+
+- The command inside the container is wrapped in `timeout --signal=KILL`, set 10 s above the host limit, so the run ends even if the host program has died. (Local run: `tests/test_docker_sandbox.py`)
 
 ## Isolation tests
 

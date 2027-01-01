@@ -21,7 +21,7 @@ _WRITE_FILE_SCHEMA = ToolSchema(
     parameters={
         "type": "object",
         "properties": {
-            "path": {"type": "string", "minLength": 1},
+            "path": {"type": "string", "minLength": 1, "maxLength": 200},
             "content": {"type": "string"},
         },
         "required": ["path", "content"],

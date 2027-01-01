@@ -7,6 +7,7 @@ only inside ``DockerSandbox``. Probe modules are never imported on the host.
 from __future__ import annotations
 
 import subprocess
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -328,3 +329,37 @@ def test_nope():
     assert result.errors == 0
     assert result.skipped == 0
     assert not result.timed_out
+
+
+def _docker_output(*args: str) -> str:
+    proc = subprocess.run(
+        ["docker", *args], capture_output=True, text=True, check=False, timeout=15
+    )
+    return proc.stdout.strip()
+
+
+def test_output_not_logged_and_limit_holds_without_the_client(tmp_path: Path) -> None:
+    ws = _write_workspace(tmp_path, "def test_spin():\n    while True:\n        pass\n")
+    cmd = _make_sandbox(timeout_seconds=1)._build_command(ws)
+    name = cmd[cmd.index("--name") + 1]
+    client = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 30
+        log_driver = ""
+        while not log_driver and time.monotonic() < deadline:
+            log_driver = _docker_output("inspect", "-f", "{{.HostConfig.LogConfig.Type}}", name)
+            time.sleep(0.2)
+        assert log_driver == "none"
+
+        # Only the client dies, as when the terminal is closed mid-run.
+        client.kill()
+        client.wait(timeout=10)
+
+        deadline = time.monotonic() + 40
+        listing = ("ps", "-a", "--filter", f"name=^/{name}$", "--format", "{{.Names}}")
+        while _docker_output(*listing) and time.monotonic() < deadline:
+            time.sleep(0.5)
+        assert _docker_output(*listing) == ""
+    finally:
+        client.kill()
+        _docker_output("rm", "-f", name)

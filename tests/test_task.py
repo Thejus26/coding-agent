@@ -142,6 +142,15 @@ def test_oversized_task_md(sample_task_dir: Path) -> None:
     _assert_no_abs_path(exc_info.value, sample_task_dir)
 
 
+@pytest.mark.parametrize("text", ["", "  \n\t\n"])
+def test_blank_task_md_rejected(sample_task_dir: Path, text: str) -> None:
+    (sample_task_dir / "task.md").write_text(text, encoding="utf-8")
+    with pytest.raises(TaskError) as exc_info:
+        load_task(sample_task_dir, max_file_chars=MAX_FILE_CHARS)
+    assert "task.md" in str(exc_info.value)
+    _assert_no_abs_path(exc_info.value, sample_task_dir)
+
+
 def test_binary_file_rejected(sample_task_dir: Path) -> None:
     (sample_task_dir / "solution" / "app.py").write_bytes(b"\xff\xfe\xfd")
     with pytest.raises(TaskError) as exc_info:

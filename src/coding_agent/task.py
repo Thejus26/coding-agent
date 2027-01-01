@@ -170,6 +170,9 @@ def load_task(path: Path, *, max_file_chars: int) -> Task:
         raise TaskError("Missing required directory: tests")
 
     description = _read_text_file(task_md, "task.md", max_file_chars)
+    # The agent rejects a blank prompt with ValueError; report it as a bad task instead.
+    if not description.strip():
+        raise TaskError("Task description is empty: task.md")
     metadata_text = _read_text_file(task_json, "task.json", max_file_chars)
     expected_tests = _parse_expected_tests(metadata_text)
 

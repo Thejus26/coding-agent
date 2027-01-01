@@ -50,7 +50,7 @@ def test_schema_matches_contract(tmp_path: Path) -> None:
     assert schema.parameters == {
         "type": "object",
         "properties": {
-            "path": {"type": "string", "minLength": 1},
+            "path": {"type": "string", "minLength": 1, "maxLength": 200},
             "content": {"type": "string"},
         },
         "required": ["path", "content"],
@@ -158,6 +158,7 @@ def test_refusals_leave_workspace_unchanged(
         {"content": "x = 1\n"},
         {"path": "", "content": "x = 1\n"},
         {"path": 123, "content": "x = 1\n"},
+        {"path": "a" * 201, "content": "x = 1\n"},
         {"path": "solution/roman.py", "content": 123},
         {"path": "solution/roman.py", "content": "x = 1\n", "extra": True},
     ],

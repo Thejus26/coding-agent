@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 import os
 import re
@@ -69,6 +70,8 @@ def test_build_command_exact_list(tmp_path: Path) -> None:
         "never",
         "--name",
         cmd[6],
+        "--log-driver",
+        "none",
         "--network",
         "none",
         "--read-only",
@@ -121,6 +124,9 @@ def test_build_command_exact_list(tmp_path: Path) -> None:
         "--env",
         "all_proxy=",
         "coding-agent-sandbox",
+        "timeout",
+        "--signal=KILL",
+        "40",
         "python",
         "-m",
         "pytest",
@@ -148,10 +154,10 @@ def test_build_command_workspace_with_spaces(tmp_path: Path) -> None:
 
     cmd = sandbox._build_command(ws)
 
-    assert cmd[27] == (
+    assert cmd[29] == (
         f"type=bind,source={(ws / 'solution').absolute()},target=/work/solution,readonly"
     )
-    assert cmd[29] == f"type=bind,source={(ws / 'tests').absolute()},target=/work/tests,readonly"
+    assert cmd[31] == f"type=bind,source={(ws / 'tests').absolute()},target=/work/tests,readonly"
 
 
 def _assert_refused(sandbox: DockerSandbox, workspace: Path, message: str) -> None:
@@ -172,7 +178,7 @@ def test_build_command_uses_constructor_values(tmp_path: Path) -> None:
     assert cmd[cmd.index("--memory-swap") + 1] == "256m"
     assert cmd[cmd.index("--cpus") + 1] == "3"
     assert cmd[cmd.index("--pids-limit") + 1] == "7"
-    assert cmd[cmd.index("python") - 1] == "other:1"
+    assert cmd[cmd.index("timeout") - 1] == "other:1"
     assert sandbox.timeout_seconds == 30
     assert sandbox.output_limit_bytes == 20_000
 
@@ -323,8 +329,6 @@ class _FakePopen:
         exit_code: int | None = 0,
         calls: list[str] | None = None,
     ) -> None:
-        import io
-
         self.stdout = io.BytesIO(output)
         self.returncode: int | None = exit_code
         self._calls = calls if calls is not None else []
@@ -709,7 +713,7 @@ def test_reader_start_failure_cleans_up(tmp_path: Path, monkeypatch: pytest.Monk
     docker.install(monkeypatch)
     monkeypatch.setattr("coding_agent.sandbox.threading.Thread.start", fail)
 
-    with pytest.raises(RuntimeError, match="new thread"):
+    with pytest.raises(SandboxError, match="could not run"):
         _make_sandbox().run_tests(_make_workspace(tmp_path))
 
     assert docker.verbs() == ["kill", "rm", "ps"]
@@ -726,7 +730,7 @@ def test_other_exception_cleans_up_and_reraises(
     docker.install(monkeypatch)
     monkeypatch.setattr("coding_agent.sandbox.time.sleep", fail)
 
-    with pytest.raises(RuntimeError, match="boom"):
+    with pytest.raises(SandboxError, match="could not run"):
         _make_sandbox().run_tests(_make_workspace(tmp_path))
 
     assert docker.verbs() == ["kill", "rm", "ps"]
@@ -837,6 +841,26 @@ def test_output_is_captured_while_pipe_stays_open(
     assert "did not finish" in caplog.text
 
 
+def test_broken_output_stream_is_an_error_not_a_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Broken(io.BytesIO):
+        def read1(self, size: int | None = -1, /) -> bytes:
+            chunk = super().read1(size)
+            if not chunk:
+                raise OSError("C:/secret")
+            return chunk
+
+    proc = _FakePopen(exit_code=0)
+    proc.stdout = Broken(_HEADER)
+    _FakeDocker(proc).install(monkeypatch)
+
+    with pytest.raises(SandboxError, match="could not be read") as caught:
+        _make_sandbox().run_tests(_make_workspace(tmp_path))
+
+    assert "secret" not in str(caught.value)
+
+
 @pytest.mark.parametrize("limit", [1, 30, 101, 4096])
 def test_buffer_stays_bounded_across_many_chunks(limit: int) -> None:
     buffer = _BoundedOutputBuffer(limit)
@@ -942,7 +966,7 @@ def test_failing_cleanup_commands_report_unconfirmed_removal(
     assert docker.verbs() == ["kill"] + ["rm", "ps"] * 5
 
 
-def test_runtime_error_in_cleanup_keeps_the_original_error(
+def test_runtime_error_in_cleanup_still_fails_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fail(_thread: object) -> None:
@@ -952,7 +976,7 @@ def test_runtime_error_in_cleanup_keeps_the_original_error(
     docker.install(monkeypatch)
     monkeypatch.setattr("coding_agent.sandbox.threading.Thread.start", fail)
 
-    with pytest.raises(RuntimeError, match="original"):
+    with pytest.raises(SandboxError, match="could not run"):
         _make_sandbox().run_tests(_make_workspace(tmp_path))
 
     assert docker.verbs()[:3] == ["kill", "rm", "ps"]

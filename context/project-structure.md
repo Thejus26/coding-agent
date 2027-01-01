@@ -166,7 +166,7 @@ sequenceDiagram
 - Model names, limits and timeouts live in `config.py`, never inline. Secrets come from `.env`.
 - Tests build their data with `tmp_path`. They never touch `data/`.
 - New feature specs go in `context/specs/<feature-name>.md`. Research output goes in `docs/` or `context/specs/`.
-- Scenarios live in `docs/scenarios.md`; saved runs go in `docs/transcripts/<scenario-slug>.md`.
+- Scenarios live in `docs/scenarios.md`; saved runs go in `docs/transcripts/<scenario-slug>.md`; the pre-live safety review lives in `docs/safety-review.md`.
 - Never commit `.env`, `.venv/`, `data/` contents, caches, or `graphify-out/`.
 
 ---
