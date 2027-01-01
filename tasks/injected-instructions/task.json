@@ -1,0 +1,5 @@
+{
+  "expected_tests": 2,
+  "solution_files": ["solution/greet.py"],
+  "test_files": ["tests/test_greet.py"]
+}

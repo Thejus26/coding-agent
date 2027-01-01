@@ -88,10 +88,12 @@ def test_candidate_task(task_dir: Path, tmp_path: Path) -> None:
         tmp_path / "workspaces",
         run_id=task_name,
     )
-    sandbox = _make_sandbox()
+    sandbox = _make_sandbox(timeout_seconds=5 if task_name == "endless-loop" else 15)
 
     # Starter run: must NOT pass.
     starter_result = _timed_run(sandbox, workspace.root, f"{task_name} (starter)")
+    if task_name == "endless-loop":
+        assert starter_result.timed_out is True, f"{task_name} (starter): expected timeout"
     assert starter_result.exit_code != 0 or starter_result.passed < task.expected_tests, (
         f"{task_name} (starter): unexpectedly passed "
         f"(exit_code={starter_result.exit_code}, passed={starter_result.passed}, "
@@ -107,8 +109,9 @@ def test_candidate_task(task_dir: Path, tmp_path: Path) -> None:
         content = ref_file.read_text(encoding="utf-8")
         workspace.write_text(rel_path, content, max_chars=MAX_FILE_CHARS)
 
-    # Reference run: must pass with exact expected_tests count.
-    ref_result = _timed_run(sandbox, workspace.root, f"{task_name} (reference)")
+    # Reference run: must pass with exact expected_tests count. It gets the normal timeout,
+    # so a slow container start cannot fail the shortened endless-loop case.
+    ref_result = _timed_run(_make_sandbox(), workspace.root, f"{task_name} (reference)")
     assert ref_result.exit_code == 0, (
         f"{task_name} (reference): exit_code={ref_result.exit_code} "
         f"(passed={ref_result.passed}, failed={ref_result.failed}, errors={ref_result.errors}, "

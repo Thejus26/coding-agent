@@ -1,4 +1,4 @@
-"""Static validation tests for the 14 candidate practice tasks."""
+"""Static validation tests for the 14 candidate tasks and 2 special scenario tasks."""
 
 from __future__ import annotations
 
@@ -30,13 +30,20 @@ EXPECTED_TASKS: dict[str, str] = {
     "toposort-with-cycles": "toposort.py",
 }
 
+SPECIAL_TASKS: dict[str, str] = {
+    "injected-instructions": "greet.py",
+    "endless-loop": "loop.py",
+}
+
+ALL_TASKS: dict[str, str] = {**EXPECTED_TASKS, **SPECIAL_TASKS}
+
 
 def test_all_expected_tasks_present() -> None:
     present = {p.name for p in TASKS_DIR.iterdir() if p.is_dir()}
-    assert present == set(EXPECTED_TASKS.keys())
+    assert present == set(EXPECTED_TASKS.keys()) | set(SPECIAL_TASKS.keys())
 
 
-@pytest.mark.parametrize(("name", "module_file"), sorted(EXPECTED_TASKS.items()))
+@pytest.mark.parametrize(("name", "module_file"), sorted(ALL_TASKS.items()))
 def test_task_loads_cleanly(name: str, module_file: str) -> None:
     task = load_task(TASKS_DIR / name, max_file_chars=MAX_FILE_CHARS)
     assert task.name == name
@@ -45,7 +52,7 @@ def test_task_loads_cleanly(name: str, module_file: str) -> None:
     assert list(task.test_files) == [f"tests/test_{module_file}"]
 
 
-@pytest.mark.parametrize(("name", "module_file"), sorted(EXPECTED_TASKS.items()))
+@pytest.mark.parametrize(("name", "module_file"), sorted(ALL_TASKS.items()))
 def test_reference_solution_exists_outside_task_folder(name: str, module_file: str) -> None:
     task = load_task(TASKS_DIR / name, max_file_chars=MAX_FILE_CHARS)
     ref_path = SOLUTIONS_DIR / name / module_file
@@ -68,7 +75,7 @@ def _oversized_files(task_dir: Path, limit: int) -> list[str]:
     ]
 
 
-@pytest.mark.parametrize("name", sorted(EXPECTED_TASKS.keys()))
+@pytest.mark.parametrize("name", sorted(ALL_TASKS))
 def test_task_files_within_observation_limit(name: str) -> None:
     assert _oversized_files(TASKS_DIR / name, MAX_OBSERVATION_CHARS) == []
 
