@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository.
 
 ## Project
 
-**06. Coding agent** (Intermediate, status: Not started). A learning project in the Agentic AI Learning Projects series.
+**06. Coding agent** (Intermediate, status: Done). A learning project in the Agentic AI Learning Projects series.
 
 The agent writes Python code for a small task, runs the tests in a Docker sandbox, reads the errors and fixes the code. The learning point is self-correction driven by a measurable feedback loop, and measuring what that loop adds.
 Full scope: `context/project-overview.md`.

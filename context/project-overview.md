@@ -1,7 +1,7 @@
 # Project Overview: 06. Coding agent
 
 - **Level:** Intermediate
-- **Status:** Not started
+- **Status:** Done
 - **Part of:** Agentic AI Learning Projects (see `../../README.md`)
 
 ## Purpose
